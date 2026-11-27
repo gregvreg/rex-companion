@@ -135,6 +135,7 @@ Your save data and copied workbook remain under `~/.local/share/rex-reincarnated
 | `~/.local/share/rex-reincarnated/save.json` | Completion, filters, custom links, inventory, and records |
 | `~/.local/share/rex-reincarnated/data-cache.json` | Parsed workbook data |
 | `~/.cache/rex-reincarnated/block-images/` | Downloaded block artwork |
+| `~/.cache/rex-reincarnated/icons/` | Ore icons from the Fandom wiki (small PNGs) |
 
 <a id="tech-stack"></a>
 ## 🔧 Tech stack
