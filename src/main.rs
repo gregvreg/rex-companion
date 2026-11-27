@@ -357,7 +357,7 @@ fn save_image(url: &str, path: &Path) -> Result<Vec<u8>, String> {
 
 fn save_image_with_referer(url: &str, path: &Path, referer: &str) -> Result<Vec<u8>, String> {
     let bytes = curl_bytes_with_referer(url, referer)
-        .map_err(|e| format!("Téléchargement de l’image Fandom : {e}"))?;
+        .map_err(|e| format!("Failed to download Fandom image: {e}"))?;
     if image::guess_format(&bytes).is_err()
         && !bytes.starts_with(b"GIF87a")
         && !bytes.starts_with(b"GIF89a")
@@ -446,7 +446,7 @@ fn decode_image(bytes: &[u8]) -> Result<Vec<DecodedImageFrame>, String> {
     }
 
     let image = image::load_from_memory(bytes)
-        .map_err(|e| format!("Image illisible : {e}"))?
+        .map_err(|e| format!("Unreadable image: {e}"))?
         .to_rgba8();
     let (size, rgba) = fit_rgba(
         image.width() as usize,
@@ -539,7 +539,7 @@ fn wiki_title_from_url(url: &str) -> Result<String, String> {
     ]
     .iter()
     .find_map(|prefix| url.strip_prefix(prefix))
-    .ok_or_else(|| "Le lien doit être une page du wiki REx: Reincarnated".to_owned())?;
+    .ok_or_else(|| "URL must be a REx: Reincarnated Wiki page".to_owned())?;
     let encoded = path.split(['?', '#']).next().unwrap_or_default();
     if encoded.is_empty() {
         return Err("Le lien ne contient pas de titre de page".into());
@@ -548,8 +548,8 @@ fn wiki_title_from_url(url: &str) -> Result<String, String> {
     let mut bytes = encoded.as_bytes().iter().copied();
     while let Some(byte) = bytes.next() {
         if byte == b'%' {
-            let a = bytes.next().ok_or("Lien wiki mal encodé")?;
-            let b = bytes.next().ok_or("Lien wiki mal encodé")?;
+            let a = bytes.next().ok_or("Malformed wiki URL")?;
+            let b = bytes.next().ok_or("Malformed wiki URL")?;
             let hex = [a, b];
             decoded.push(
                 u8::from_str_radix(std::str::from_utf8(&hex).map_err(|e| e.to_string())?, 16)
@@ -585,16 +585,16 @@ fn fetch_block_image(
                 url_encode(&file)
             );
             let response: serde_json::Value = serde_json::from_slice(
-                &curl_bytes(&api).map_err(|e| format!("Recherche du fichier GIF Fandom : {e}"))?,
+                &curl_bytes(&api).map_err(|e| format!("Fandom GIF lookup: {e}"))?,
             )
-            .map_err(|e| format!("Réponse imageinfo invalide : {e}"))?;
+            .map_err(|e| format!("Invalid imageinfo response: {e}"))?;
             let file_url = response["query"]["pages"]
                 .as_object()
                 .and_then(|pages| pages.values().next())
                 .and_then(|page| page["imageinfo"].as_array())
                 .and_then(|images| images.first())
                 .and_then(|image| image["url"].as_str())
-                .ok_or_else(|| format!("Fichier introuvable sur le wiki : {file}"))?;
+                .ok_or_else(|| format!("File not found on wiki: {file}"))?;
             return save_image_with_referer(file_url, &path, url);
         }
         return save_image(url, &path);
@@ -644,7 +644,7 @@ fn fetch_block_image(
         let response: serde_json::Value = serde_json::from_slice(
             &curl_bytes(&search).map_err(|e| format!("Recherche Fandom : {e}"))?,
         )
-        .map_err(|e| format!("Réponse de recherche Fandom invalide : {e}"))?;
+        .map_err(|e| format!("Invalid Fandom search response: {e}"))?;
         response["query"]["search"]
             .as_array()
             .into_iter()
@@ -702,9 +702,9 @@ fn fetch_block_image(
                 url_encode(&page)
             );
             let body = curl_bytes(&api)
-                .map_err(|e| format!("Image principale Fandom « {page} » : {e}"))?;
+                .map_err(|e| format!("Fandom lead image '{page}': {e}"))?;
             let response: serde_json::Value = serde_json::from_slice(&body)
-                .map_err(|e| format!("Réponse image principale invalide : {e}"))?;
+                .map_err(|e| format!("Invalid lead image response: {e}"))?;
             file = response["query"]["pages"]
                 .as_object()
                 .and_then(|p| p.values().next())
@@ -719,15 +719,15 @@ fn fetch_block_image(
             break;
         }
     }
-    let file = file.ok_or_else(|| format!("Image de l’infobox absente pour « {name} »"))?;
+    let file = file.ok_or_else(|| format!("Missing infobox image for '{name}'"))?;
     let api = format!(
         "{FANDOM_API}?action=query&format=json&prop=imageinfo&iiprop=url&titles={}",
         url_encode(&file)
     );
     let response: serde_json::Value = serde_json::from_slice(
-        &curl_bytes(&api).map_err(|e| format!("Métadonnées de l’image Fandom : {e}"))?,
+        &curl_bytes(&api).map_err(|e| format!("Fandom image metadata: {e}"))?,
     )
-    .map_err(|e| format!("Métadonnées Fandom invalides : {e}"))?;
+    .map_err(|e| format!("Invalid Fandom metadata: {e}"))?;
     let url = response["query"]["pages"]
         .as_object()
         .and_then(|p| p.values().next())
@@ -773,7 +773,7 @@ fn event_world(header: &str) -> String {
             return header[start + 1..end].trim().to_owned();
         }
     }
-    "Événement".into()
+    "Event".into()
 }
 fn base_rarity(value: &str) -> Option<f64> {
     let base = value.split_once("Base:")?.1;
@@ -1016,7 +1016,7 @@ fn parse(path: &Path) -> Result<GameData, String> {
                 out.ores.push(Ore {
                     name: event.name.clone(),
                     world: event.world.clone(),
-                    layer: "Événement".into(),
+                    layer: "Event".into(),
                     rarity,
                     ionized: None,
                     spectral: None,
@@ -1160,25 +1160,24 @@ impl App {
         let world = if worlds(&data).contains(&save.encyclopedia_world) {
             save.encyclopedia_world.clone()
         } else {
-            "Tous".into()
+            "All".into()
         };
         let tier = if save.encyclopedia_tier.is_empty()
             || tier_names(&data).contains(&save.encyclopedia_tier)
         {
             if save.encyclopedia_tier.is_empty() {
-                "Tous".into()
+                "All".into()
             } else {
                 save.encyclopedia_tier.clone()
             }
         } else {
-            "Tous".into()
+            "All".into()
         };
         let only_events = save.encyclopedia_only_events;
-        let sort = if ["Rareté ↑", "Rareté ↓", "A → Z"].contains(&save.encyclopedia_sort.as_str())
-        {
-            save.encyclopedia_sort.clone()
-        } else {
-            "Rareté ↓".into()
+        let sort = match save.encyclopedia_sort.as_str() {
+            "Rarity ↑" | "Rareté ↑" => "Rarity ↑".into(),
+            "A → Z" => "A → Z".into(),
+            _ => "Rarity ↓".into(),
         };
         let (image_tx, image_rx) = mpsc::channel();
         let (decoded_tx, decoded_rx) = mpsc::channel();
@@ -1187,7 +1186,7 @@ impl App {
         let image_inflight = Arc::new(Mutex::new(HashSet::new()));
         let icon_jobs = Self::icon_jobs(&data, &save);
         let profile_name_input = if save.profile_name.is_empty() {
-            "Explorateur".to_owned()
+            "Explorer".to_owned()
         } else {
             save.profile_name.clone()
         };
@@ -1212,7 +1211,7 @@ impl App {
             luck: 1,
             batch: 1,
             auto: false,
-            inv_sort: "Quantité".into(),
+            inv_sort: "Quantity".into(),
             confirm_inventory: false,
             confirm_records: false,
             image_tx,
@@ -1271,7 +1270,7 @@ impl App {
             .ores
             .iter()
             .enumerate()
-            .filter(|(_, o)| self.world == "Tous" || o.world == self.world)
+            .filter(|(_, o)| self.world == "All" || o.world == self.world)
             .map(|(i, _)| i)
             .collect();
         if list.is_empty() {
@@ -1322,9 +1321,9 @@ impl App {
             }
         }
         self.note = if let Some(name) = rare_alert {
-            format!("✦ Drop rare : {name} · dernier tirage : {last_drop}")
+            format!("✦ Rare drop: {name} · last roll: {last_drop}")
         } else {
-            format!("Dernier tirage : {last_drop}")
+            format!("Last roll: {last_drop}")
         };
         self.persist();
     }
@@ -1347,10 +1346,10 @@ impl App {
             *r = (*r).max(self.higher_streak);
             self.left = self.right;
             self.right = rand::thread_rng().gen_range(0..self.data.ores.len().max(1));
-            self.note = "Bonne réponse !".into()
+            self.note = "Correct!".into()
         } else {
             self.higher_streak = 0;
-            self.note = "Raté !".into()
+            self.note = "Wrong!".into()
         }
         self.revealed = true;
         self.persist()
@@ -1404,7 +1403,7 @@ impl App {
                     PathBuf::from(&source)
                 };
                 fs::read(&path)
-                    .map_err(|e| format!("Fichier introuvable : {e}"))
+                    .map_err(|e| format!("File not found: {e}"))
                     .and_then(|bytes| badges::circular_avatar_image(&bytes))
             };
             let _ = tx.send((source, res));
@@ -1453,7 +1452,7 @@ impl App {
             let zenity = std::process::Command::new("zenity")
                 .args([
                     "--file-selection",
-                    "--title=Choisir une photo de profil",
+                    "--title=Choose a profile picture",
                     "--file-filter=Images | *.png *.jpg *.jpeg *.webp *.gif",
                 ])
                 .output();
@@ -1516,8 +1515,8 @@ impl eframe::App for App {
                             })
                         });
                         self.share_feedback = match res {
-                            Ok(()) => "Carte copiée dans le presse-papier !".into(),
-                            Err(e) => format!("Erreur presse-papier : {e}"),
+                            Ok(()) => "Card copied to clipboard!".into(),
+                            Err(e) => format!("Clipboard error: {e}"),
                         };
                     }
                     ShareAction::SavePng => {
@@ -1529,25 +1528,25 @@ impl eframe::App for App {
                             .map(|c| if c.is_alphanumeric() { c } else { '-' })
                             .collect();
                         let slug = if name_slug.is_empty() {
-                            "explorateur".to_owned()
+                            "explorer".to_owned()
                         } else {
                             name_slug.to_lowercase()
                         };
                         let dir = dirs::picture_dir().unwrap_or_else(config_dir);
                         let _ = fs::create_dir_all(&dir);
-                        let path = dir.join(format!("rex-profil-{slug}.png"));
+                        let path = dir.join(format!("rex-profile-{slug}.png"));
                         let res = image::RgbaImage::from_raw(
                             cropped.width() as u32,
                             cropped.height() as u32,
                             cropped.as_raw().to_vec(),
                         )
-                        .ok_or_else(|| "Image invalide".to_owned())
+                        .ok_or_else(|| "Invalid image".to_owned())
                         .and_then(|rgba| {
                             rgba.save(&path)
-                                .map_err(|e| format!("Échec sauvegarde : {e}"))
+                                .map_err(|e| format!("Save failed: {e}"))
                         });
                         self.share_feedback = match res {
-                            Ok(()) => format!("Enregistrée : {}", path.display()),
+                            Ok(()) => format!("Saved: {}", path.display()),
                             Err(e) => e,
                         };
                     }
@@ -1614,7 +1613,7 @@ fn layers(d: &GameData, world: &str) -> Vec<(String, String)> {
     let mut values: Vec<(String, String)> = d
         .ores
         .iter()
-        .filter(|ore| world == "Tous" || ore.world == world)
+        .filter(|ore| world == "All" || ore.world == world)
         .map(|ore| (ore.world.clone(), ore.layer.clone()))
         .collect();
     values.sort();
@@ -1741,7 +1740,7 @@ fn main() {
                         .insert(ore.name.to_lowercase());
                 }
                 println!(
-                    "Classeur: {}\nMinerais consolidés: {}\nÉvénements: {}\nÉvénements reliés à un minerai: {}",
+                    "Workbook: {}\nConsolidated ores: {}\nEvents: {}\nEvents linked to an ore: {}",
                     data.source,
                     data.ores.len(),
                     data.events.len(),
@@ -1752,12 +1751,12 @@ fn main() {
                 }
                 for (tier, count) in by_tier {
                     println!(
-                        "{tier}: {count} entrées, {} noms",
+                        "{tier}: {count} entries, {} names",
                         names_by_tier.get(&tier).map_or(0, |set| set.len())
                     );
                 }
             }
-            None => eprintln!("Impossible de charger le classeur xlsx."),
+            None => eprintln!("Unable to load xlsx workbook."),
         }
         return;
     }

@@ -31,7 +31,7 @@ pub struct Palette {
 pub const APP_THEMES: [Palette; 6] = [
     Palette {
         id: "sombre",
-        label: "Sombre",
+        label: "Dark",
         light: false,
         bg: Color32::from_rgb(17, 19, 22),
         sidebar: Color32::from_rgb(13, 15, 18),
@@ -69,7 +69,7 @@ pub const APP_THEMES: [Palette; 6] = [
     },
     Palette {
         id: "minuit",
-        label: "Minuit",
+        label: "Midnight",
         light: false,
         bg: Color32::from_rgb(11, 14, 20),
         sidebar: Color32::from_rgb(8, 10, 15),
@@ -88,7 +88,7 @@ pub const APP_THEMES: [Palette; 6] = [
     },
     Palette {
         id: "foret",
-        label: "Forêt",
+        label: "Forest",
         light: false,
         bg: Color32::from_rgb(15, 22, 18),
         sidebar: Color32::from_rgb(11, 16, 13),
@@ -107,7 +107,7 @@ pub const APP_THEMES: [Palette; 6] = [
     },
     Palette {
         id: "amethyste",
-        label: "Améthyste",
+        label: "Amethyst",
         light: false,
         bg: Color32::from_rgb(20, 16, 26),
         sidebar: Color32::from_rgb(15, 12, 20),
@@ -126,7 +126,7 @@ pub const APP_THEMES: [Palette; 6] = [
     },
     Palette {
         id: "clair",
-        label: "Clair",
+        label: "Light",
         light: true,
         bg: Color32::from_rgb(242, 244, 248),
         sidebar: Color32::from_rgb(232, 235, 241),

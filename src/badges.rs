@@ -26,7 +26,7 @@ pub const PROFILE_THEMES: [ProfileTheme; 7] = [
     },
     ProfileTheme {
         id: "astral",
-        label: "Or Astral",
+        label: "Astral Gold",
         banner_top: Color32::from_rgb(138, 102, 34),
         banner_bottom: Color32::from_rgb(68, 48, 18),
         accent: Color32::from_rgb(232, 196, 104),
@@ -35,7 +35,7 @@ pub const PROFILE_THEMES: [ProfileTheme; 7] = [
     },
     ProfileTheme {
         id: "emeraude",
-        label: "Émeraude",
+        label: "Emerald",
         banner_top: Color32::from_rgb(32, 108, 72),
         banner_bottom: Color32::from_rgb(18, 56, 38),
         accent: Color32::from_rgb(104, 212, 152),
@@ -44,7 +44,7 @@ pub const PROFILE_THEMES: [ProfileTheme; 7] = [
     },
     ProfileTheme {
         id: "amethyste",
-        label: "Améthyste",
+        label: "Amethyst",
         banner_top: Color32::from_rgb(92, 54, 138),
         banner_bottom: Color32::from_rgb(46, 26, 74),
         accent: Color32::from_rgb(187, 144, 248),
@@ -53,7 +53,7 @@ pub const PROFILE_THEMES: [ProfileTheme; 7] = [
     },
     ProfileTheme {
         id: "rubis",
-        label: "Rubis",
+        label: "Ruby",
         banner_top: Color32::from_rgb(136, 44, 52),
         banner_bottom: Color32::from_rgb(68, 22, 28),
         accent: Color32::from_rgb(242, 112, 118),
@@ -71,7 +71,7 @@ pub const PROFILE_THEMES: [ProfileTheme; 7] = [
     },
     ProfileTheme {
         id: "obsidienne",
-        label: "Obsidienne",
+        label: "Obsidian",
         banner_top: Color32::from_rgb(48, 52, 60),
         banner_bottom: Color32::from_rgb(24, 26, 30),
         accent: Color32::from_rgb(196, 202, 214),
@@ -93,10 +93,10 @@ pub fn circular_avatar_image(bytes: &[u8]) -> Result<egui::ColorImage, String> {
     let frame = frames
         .into_iter()
         .next()
-        .ok_or_else(|| "Image vide".to_owned())?;
+        .ok_or_else(|| "Empty image".to_owned())?;
     let [w, h] = frame.size;
     let img = image::RgbaImage::from_raw(w as u32, h as u32, frame.rgba)
-        .ok_or_else(|| "Tampon RGBA invalide".to_owned())?;
+        .ok_or_else(|| "Invalid RGBA buffer".to_owned())?;
 
     let side = w.min(h) as u32;
     let x0 = (w as u32 - side) / 2;

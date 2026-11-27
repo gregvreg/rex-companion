@@ -9,12 +9,12 @@ use eframe::egui::{
 };
 
 const PAGES: [(Page, &str); 6] = [
-    (Page::Encyclopedia, "Encyclopédie"),
+    (Page::Encyclopedia, "Encyclopedia"),
     (Page::Completionist, "Collection"),
-    (Page::Profile, "Profil & badges"),
-    (Page::Games, "Mini-jeux"),
-    (Page::Inventory, "Inventaire"),
-    (Page::Settings, "Paramètres"),
+    (Page::Profile, "Profile & Badges"),
+    (Page::Games, "Mini-Games"),
+    (Page::Inventory, "Inventory"),
+    (Page::Settings, "Settings"),
 ];
 
 #[derive(Default)]
@@ -55,7 +55,7 @@ fn filter_combo(ui: &mut Ui, id: &str, prefix: &str, value: &mut String, options
         .selected_text(format!("{prefix} · {value}"))
         .width(170.0)
         .show_ui(ui, |ui| {
-            ui.selectable_value(value, "Tous".into(), "Tous");
+            ui.selectable_value(value, "All".into(), "All");
             for option in options {
                 ui.selectable_value(value, option.clone(), option);
             }
@@ -74,9 +74,9 @@ fn search_field(ui: &mut Ui, value: &mut String, hint: &str) -> Response {
 /// Libellés affichés pour les valeurs de tri sauvegardées.
 fn sort_label(value: &str) -> &'static str {
     match value {
-        "Rareté ↑" => "Moins rares",
-        "A → Z" => "Alphabétique",
-        _ => "Plus rares",
+        "Rarity ↑" => "Common first",
+        "A → Z" => "Alphabetical",
+        _ => "Rarest first",
     }
 }
 
@@ -84,11 +84,11 @@ fn note_label(ui: &mut Ui, note: &str) {
     if note.is_empty() {
         return;
     }
-    let color = if note.starts_with("Bonne") {
+    let color = if note.starts_with("Correct") {
         t::success()
-    } else if note.starts_with("Raté") {
+    } else if note.starts_with("Wrong") {
         t::danger()
-    } else if note.contains("Drop rare") {
+    } else if note.contains("Rare drop") {
         t::gold()
     } else {
         t::muted()
@@ -179,14 +179,14 @@ impl App {
                     let (loaded, failed, total) =
                         (self.icons.loaded(), self.icons.failed(), self.icons.total());
                     let icon_text = if loaded + failed < total {
-                        format!("Icônes : {loaded} / {total}…")
+                        format!("Icons: {loaded} / {total}…")
                     } else {
-                        format!("{loaded} icônes du wiki")
+                        format!("{loaded} wiki icons")
                     };
                     ui.label(RichText::new(icon_text).size(11.5).color(t::faint()));
                     ui.label(
                         RichText::new(format!(
-                            "{} minerais · {} mondes",
+                            "{} ores · {} worlds",
                             self.data.ores.len(),
                             worlds(&self.data).len()
                         ))
@@ -195,7 +195,7 @@ impl App {
                     );
                     ui.add_space(6.0);
                     let display_name = if self.save.profile_name.trim().is_empty() {
-                        "Explorateur"
+                        "Explorer"
                     } else {
                         self.save.profile_name.trim()
                     };
@@ -276,10 +276,10 @@ impl App {
                     ui.label(RichText::new(body).color(t::muted()));
                     ui.add_space(16.0);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if t::danger_button(ui, "Réinitialiser").clicked() {
+                        if t::danger_button(ui, "Reset").clicked() {
                             accepted = true;
                         }
-                        if ui.button("Annuler").clicked() {
+                        if ui.button("Cancel").clicked() {
                             cancelled = true;
                         }
                     });
@@ -290,8 +290,8 @@ impl App {
             let (ok, close) = confirm(
                 ctx,
                 "confirm-inventory",
-                "Réinitialiser l’inventaire ?",
-                "L’inventaire, le nombre de tirages et l’historique des drops seront supprimés.",
+                "Reset inventory?",
+                "Inventory, roll count, and drop history will be cleared.",
             );
             if ok {
                 self.save.inventory.clear();
@@ -308,8 +308,8 @@ impl App {
             let (ok, close) = confirm(
                 ctx,
                 "confirm-records",
-                "Réinitialiser les records ?",
-                "Tous les records des mini-jeux seront supprimés.",
+                "Reset records?",
+                "All mini-game records will be cleared.",
             );
             if ok {
                 self.save.records.clear();
@@ -331,7 +331,7 @@ impl App {
                 })
                 .cloned()
                 .collect();
-            let earned_layers: Vec<(String, String)> = layers(&self.data, "Tous")
+            let earned_layers: Vec<(String, String)> = layers(&self.data, "All")
                 .into_iter()
                 .filter(|(w, l)| {
                     let (d, tt) =
@@ -340,7 +340,7 @@ impl App {
                 })
                 .collect();
             let display_name = if self.save.profile_name.trim().is_empty() {
-                "Explorateur"
+                "Explorer"
             } else {
                 self.save.profile_name.trim()
             }
@@ -351,13 +351,13 @@ impl App {
                 self.avatar_texture.clone()
             };
             let rank = if earned_worlds.len() == world_list.len() && !world_list.is_empty() {
-                "Complétionniste"
+                "Completionist"
             } else if !earned_worlds.is_empty() {
-                "Maître de monde"
+                "World Master"
             } else if !earned_layers.is_empty() {
-                "Collectionneur"
+                "Collector"
             } else {
-                "Mineur"
+                "Mine"
             };
 
             let mut close_modal = false;
@@ -367,13 +367,13 @@ impl App {
                     ui.set_width(500.0);
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("Carte de profil à partager")
+                            RichText::new("Shareable Profile Card")
                                 .size(17.0)
                                 .strong()
                                 .color(t::text()),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button("Fermer").clicked() {
+                            if ui.button("Close").clicked() {
                                 close_modal = true;
                             }
                         });
@@ -413,7 +413,7 @@ impl App {
                             ui.painter().text(
                                 egui::pos2(brect.right() - 14.0, brect.center().y),
                                 Align2::RIGHT_CENTER,
-                                format!("Thème · {}", ptheme.label),
+                                format!("Theme · {}", ptheme.label),
                                 FontId::proportional(11.0),
                                 Color32::WHITE.gamma_multiply(0.65),
                             );
@@ -490,7 +490,7 @@ impl App {
                                             if earned_worlds.is_empty() && earned_layers.is_empty()
                                             {
                                                 ui.label(
-                                                    RichText::new("Aucun badge débloqué pour l'instant")
+                                                    RichText::new("No badges unlocked yet")
                                                         .size(11.5)
                                                         .color(Color32::from_rgb(120, 126, 138)),
                                                 );
@@ -544,7 +544,7 @@ impl App {
                                             .show(ui, |ui| {
                                                 ui.set_width(ui.available_width());
                                                 ui.label(
-                                                    RichText::new("BLOCS PRÉFÉRÉS")
+                                                    RichText::new("FAVORITE BLOCKS")
                                                         .size(10.5)
                                                         .strong()
                                                         .color(ptheme.accent),
@@ -611,33 +611,33 @@ impl App {
 
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
-                        if t::primary_button(ui, "Copier l'image").clicked() {
+                        if t::primary_button(ui, "Copy Image").clicked() {
                             self.share_pending_action = Some(ShareAction::CopyImage);
                             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
                                 egui::UserData::default(),
                             ));
                         }
-                        if ui.button("Enregistrer PNG").clicked() {
+                        if ui.button("Save PNG").clicked() {
                             self.share_pending_action = Some(ShareAction::SavePng);
                             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
                                 egui::UserData::default(),
                             ));
                         }
-                        if ui.button("Copier en texte").clicked() {
+                        if ui.button("Copy as Text").clicked() {
                             let favs = if self.save.favorite_ores.is_empty() {
                                 "Aucun".to_owned()
                             } else {
                                 self.save.favorite_ores.join(", ")
                             };
                             let text_card = format!(
-                                "**{display_name}** ({rank}) — REx: Reincarnated\nProgression : {done}/{total} blocs\nBadges : {} monde(s) · {} couche(s)\nBlocs préférés : {favs}",
+                                "**{display_name}** ({rank}) — REx: Reincarnated\nProgress: {done}/{total} blocks\nBadges: {} world(s) · {} layer(s)\nFavorite blocks: {favs}",
                                 earned_worlds.len(),
                                 earned_layers.len()
                             );
                             if let Ok(mut cb) = arboard::Clipboard::new() {
                                 if cb.set_text(text_card).is_ok() {
                                     self.share_feedback =
-                                        "Résumé copié dans le presse-papier !".into();
+                                        "Summary copied to clipboard!".into();
                                 }
                             }
                         }
@@ -729,13 +729,13 @@ impl App {
                     self.image_deadline = Instant::now() + frame.delay;
                     self.image_status.clear();
                 }
-                Ok(_) => self.image_status = "Image vide".into(),
-                Err(e) => self.image_status = format!("Image indisponible : {e}"),
+                Ok(_) => self.image_status = "Empty image".into(),
+                Err(e) => self.image_status = format!("Image unavailable: {e}"),
             }
         }
         if self.image_frames.is_empty()
             && !self.image_name.is_empty()
-            && self.image_status.starts_with("Chargement")
+            && self.image_status.starts_with("Loading")
         {
             let custom_url = self.save.wiki_pages.get(&self.image_name).cloned();
             let custom_image_url = self.save.custom_images.get(&self.image_name).cloned();
@@ -779,15 +779,15 @@ impl App {
                     || format!("{} {} {}", o.name, o.layer, o.spawn)
                         .to_lowercase()
                         .contains(&self.search.to_lowercase()))
-                    && (self.world == "Tous" || o.world == self.world)
-                    && (self.tier == "Tous" || displayed_tier(o) == self.tier)
+                    && (self.world == "All" || o.world == self.world)
+                    && (self.tier == "All" || displayed_tier(o) == self.tier)
                     && (!self.only_events || !o.spawn.is_empty())
             })
             .map(|(i, _)| i)
             .collect();
         let tier_centers = rarity_tier_centers(&self.data);
         match self.sort.as_str() {
-            "Rareté ↓" => ids.sort_by(|a, b| {
+            "Rarity ↓" => ids.sort_by(|a, b| {
                 let ore_a = &self.data.ores[*a];
                 let ore_b = &self.data.ores[*b];
                 tier_centers
@@ -882,9 +882,9 @@ impl App {
 
         t::header(
             ui,
-            "Encyclopédie",
+            "Encyclopedia",
             &format!(
-                "{} minerais affichés sur {}",
+                "Showing {} of {} ores",
                 ids.len(),
                 self.data.ores.len()
             ),
@@ -892,18 +892,18 @@ impl App {
         let world_list = worlds(&self.data);
         let tier_list = tier_names(&self.data);
         ui.horizontal_wrapped(|ui| {
-            search_field(ui, &mut self.search, "Rechercher un minerai, une couche…");
-            filter_combo(ui, "enc-world", "Monde", &mut self.world, &world_list);
+            search_field(ui, &mut self.search, "Search ores, layers…");
+            filter_combo(ui, "enc-world", "World", &mut self.world, &world_list);
             filter_combo(ui, "enc-tier", "Tier", &mut self.tier, &tier_list);
             egui::ComboBox::from_id_salt("enc-sort")
-                .selected_text(format!("Tri · {}", sort_label(&self.sort)))
+                .selected_text(format!("Sort · {}", sort_label(&self.sort)))
                 .width(170.0)
                 .show_ui(ui, |ui| {
-                    for s in ["Rareté ↓", "Rareté ↑", "A → Z"] {
+                    for s in ["Rarity ↓", "Rarity ↑", "A → Z"] {
                         ui.selectable_value(&mut self.sort, s.into(), sort_label(s));
                     }
                 });
-            t::toggle_chip(ui, &mut self.only_events, "Événements uniquement");
+            t::toggle_chip(ui, &mut self.only_events, "Events only");
         });
         ui.add_space(14.0);
 
@@ -922,7 +922,7 @@ impl App {
                             ui.add_space(20.0);
                             ui.vertical_centered(|ui| {
                                 ui.label(
-                                    RichText::new("Aucun minerai ne correspond.").color(t::muted()),
+                                    RichText::new("No matching ores found.").color(t::muted()),
                                 );
                             });
                             return;
@@ -992,7 +992,7 @@ impl App {
 
     fn detail(&mut self, ui: &mut Ui, actions: &mut DetailActions) {
         let Some(o) = self.data.ores.get(self.selected).cloned() else {
-            ui.label(RichText::new("Aucun minerai chargé.").color(t::muted()));
+            ui.label(RichText::new("No ores loaded.").color(t::muted()));
             return;
         };
         let width = ui.available_width();
@@ -1012,8 +1012,8 @@ impl App {
                         ui.add_space(30.0);
                         t::ore_icon(ui, &self.icons, &o.name, 96.0);
                         ui.add_space(8.0);
-                        let status = if self.image_status.starts_with("Chargement") {
-                            "Chargement de l’image…"
+                        let status = if self.image_status.starts_with("Loading") {
+                            "Loading image…"
                         } else {
                             self.image_status.as_str()
                         };
@@ -1042,11 +1042,11 @@ impl App {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let rows = [
-                    ("Rareté de base", Self::rarity(o.rarity)),
+                    ("Base rarity", Self::rarity(o.rarity)),
                     ("Ionized", ionized),
                     ("Spectral", spectral),
-                    ("Monde", o.world.clone()),
-                    ("Couche", o.layer.clone()),
+                    ("World", o.world.clone()),
+                    ("Layer", o.layer.clone()),
                 ];
                 let n = rows.len();
                 for (k, (label, value)) in rows.into_iter().enumerate() {
@@ -1099,7 +1099,7 @@ impl App {
 
         if !o.spawn.is_empty() {
             ui.add_space(18.0);
-            t::section(ui, "Événement");
+            t::section(ui, "Event");
             Frame::new()
                 .fill(t::sunken())
                 .corner_radius(CornerRadius::same(8))
@@ -1118,7 +1118,7 @@ impl App {
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new(format!(
-                                "Durée {} · Taux {} · Rareté {}",
+                                "Duration {} · Rate {} · Rarity {}",
                                 e.duration, e.rate, e.rarity
                             ))
                             .size(12.0)
@@ -1129,7 +1129,7 @@ impl App {
                         }
                     }
                     ui.add_space(6.0);
-                    if ui.button("Copier le message").clicked() {
+                    if ui.button("Copy message").clicked() {
                         if let Ok(mut cb) = arboard::Clipboard::new() {
                             let _ = cb.set_text(o.spawn.clone());
                         }
@@ -1138,12 +1138,12 @@ impl App {
         }
 
         ui.add_space(18.0);
-        egui::CollapsingHeader::new(RichText::new("Source de l’image").color(t::muted()))
+        egui::CollapsingHeader::new(RichText::new("Image source").color(t::muted()))
             .id_salt("image-links")
             .default_open(false)
             .show(ui, |ui| {
                 ui.label(
-                    RichText::new("Page wiki personnalisée")
+                    RichText::new("Custom wiki page")
                         .size(12.0)
                         .color(t::muted()),
                 );
@@ -1153,7 +1153,7 @@ impl App {
                             .desired_width((ui.available_width() - 100.0).max(160.0))
                             .hint_text("https://rex-reincarnated.fandom.com/wiki/…"),
                     );
-                    if ui.button("Appliquer").clicked() {
+                    if ui.button("Apply").clicked() {
                         actions.apply_wiki_url = true;
                     }
                 });
@@ -1169,7 +1169,7 @@ impl App {
                             .desired_width((ui.available_width() - 100.0).max(160.0))
                             .hint_text("https://…/image.gif"),
                     );
-                    if ui.button("Appliquer").clicked() {
+                    if ui.button("Apply").clicked() {
                         actions.apply_custom_image = true;
                     }
                 });
@@ -1177,7 +1177,7 @@ impl App {
                     ui.label(RichText::new(&self.wiki_url_error).color(t::danger()));
                 }
                 ui.label(
-                    RichText::new("Laisse vide et applique pour revenir à l’image du wiki.")
+                    RichText::new("Leave empty and apply to revert to the wiki image.")
                         .size(11.5)
                         .color(t::faint()),
                 );
@@ -1284,7 +1284,7 @@ impl App {
         t::header(
             ui,
             "Collection",
-            "Coche les blocs obtenus. La progression et les badges sont sauvegardés localement.",
+            "Check off obtained blocks. Progress and badges are saved locally.",
         );
         let (done, total) = progress(&self.data.ores, &self.save.completed, None, None);
         t::card().show(ui, |ui| {
@@ -1296,7 +1296,7 @@ impl App {
                         .strong()
                         .color(t::text()),
                 );
-                ui.label(RichText::new(format!("/ {total} blocs obtenus")).color(t::muted()));
+                ui.label(RichText::new(format!("/ {total} blocks obtained")).color(t::muted()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
                         RichText::new(format!("{:.0} %", ratio(done, total) * 100.0))
@@ -1317,16 +1317,16 @@ impl App {
                     let (d, tt) = progress(&self.data.ores, &self.save.completed, Some(w), None);
                     let selected = self.world == *w;
                     if Self::world_card(ui, w, d, tt, selected, card_w).clicked() {
-                        self.world = if selected { "Tous".into() } else { w.clone() };
+                        self.world = if selected { "All".into() } else { w.clone() };
                     }
                 }
             });
         }
         ui.add_space(12.0);
         ui.horizontal_wrapped(|ui| {
-            search_field(ui, &mut self.search, "Rechercher…");
-            filter_combo(ui, "comp-world", "Monde", &mut self.world, &world_list);
-            t::toggle_chip(ui, &mut self.hide_done, "Masquer les obtenus");
+            search_field(ui, &mut self.search, "Search…");
+            filter_combo(ui, "comp-world", "World", &mut self.world, &world_list);
+            t::toggle_chip(ui, &mut self.hide_done, "Hide obtained");
         });
         ui.add_space(10.0);
 
@@ -1334,7 +1334,7 @@ impl App {
         let entries: Vec<_> = completion_entries(&self.data)
             .into_iter()
             .filter(|entry| {
-                (self.world == "Tous" || entry.world == self.world)
+                (self.world == "All" || entry.world == self.world)
                     && (!self.hide_done || !self.save.completed.contains(&entry.key))
                     && (query.is_empty()
                         || format!("{} {} {}", entry.name, entry.world, entry.layers.join(" "))
@@ -1398,8 +1398,8 @@ impl App {
         let ctx = ui.ctx().clone();
         t::header(
             ui,
-            "Profil & badges",
-            "Personnalise ton profil et collectionne les badges de couches et de mondes.",
+            "Profile & Badges",
+            "Customize your profile and collect layer and world badges.",
         );
         let world_list = worlds(&self.data);
         let (done, total) = progress(&self.data.ores, &self.save.completed, None, None);
@@ -1413,7 +1413,7 @@ impl App {
             .collect();
         let worlds_done = world_statuses.iter().filter(|w| w.3).count();
 
-        let all_layers = layers(&self.data, "Tous");
+        let all_layers = layers(&self.data, "All");
         let layer_statuses: Vec<(String, String, usize, usize, bool)> = all_layers
             .iter()
             .map(|(w, l)| {
@@ -1424,7 +1424,7 @@ impl App {
         let layer_badges_done = layer_statuses.iter().filter(|l| l.4).count();
 
         let display_name = if self.save.profile_name.trim().is_empty() {
-            "Explorateur"
+            "Explorer"
         } else {
             self.save.profile_name.trim()
         }
@@ -1494,7 +1494,7 @@ impl App {
                             );
                             if av_resp
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .on_hover_text("Modifier le profil")
+                                .on_hover_text("Edit Profile")
                                 .clicked()
                             {
                                 self.profile_editing = !self.profile_editing;
@@ -1512,13 +1512,13 @@ impl App {
                                     let rank = if worlds_done == world_list.len()
                                         && !world_list.is_empty()
                                     {
-                                        "Complétionniste"
+                                        "Completionist"
                                     } else if worlds_done > 0 {
-                                        "Maître de monde"
+                                        "World Master"
                                     } else if layer_badges_done > 0 {
-                                        "Collectionneur"
+                                        "Collector"
                                     } else {
-                                        "Mineur"
+                                        "Mine"
                                     };
                                     Frame::new()
                                         .fill(ptheme.accent.gamma_multiply(0.20))
@@ -1537,7 +1537,7 @@ impl App {
                                 let pct = (ratio(done, total) * 100.0).round() as usize;
                                 ui.label(
                                     RichText::new(format!(
-                                        "{done}/{total} blocs ({pct}%) · {worlds_done} monde(s) · {layer_badges_done} couche(s)"
+                                        "{done}/{total} blocks ({pct}%) · {worlds_done} world(s) · {layer_badges_done} layer(s)"
                                     ))
                                     .size(12.0)
                                     .color(Color32::from_rgb(176, 182, 194)),
@@ -1568,7 +1568,7 @@ impl App {
                                         if earned_worlds.is_empty() && earned_layers.is_empty() {
                                             ui.label(
                                                 RichText::new(
-                                                    "Aucun badge débloqué — complète une couche dans Collection",
+                                                    "No badges unlocked — complete a layer in Collection",
                                                 )
                                                 .size(11.5)
                                                 .color(t::faint()),
@@ -1583,7 +1583,7 @@ impl App {
                                                     );
                                                     badges::paint_world_badge(ui, rect, w, true);
                                                     resp.on_hover_text(format!(
-                                                        "Badge de monde (complété) · {w}"
+                                                        "World Badge (completed) · {w}"
                                                     ));
                                                 }
                                                 if !earned_worlds.is_empty()
@@ -1598,7 +1598,7 @@ impl App {
                                                     );
                                                     badges::paint_layer_badge(ui, rect, w, l, true);
                                                     resp.on_hover_text(format!(
-                                                        "Badge de couche · {l} ({w})"
+                                                        "Layer Badge · {l} ({w})"
                                                     ));
                                                 }
                                             });
@@ -1611,7 +1611,7 @@ impl App {
                                     ui.horizontal_wrapped(|ui| {
                                         ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
                                         ui.label(
-                                            RichText::new("Blocs préférés :")
+                                            RichText::new("Favorite blocks:")
                                                 .size(11.5)
                                                 .color(Color32::from_rgb(168, 174, 186)),
                                         );
@@ -1655,9 +1655,9 @@ impl App {
 
                             ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
                                 let label = if self.profile_editing {
-                                    "Fermer"
+                                    "Close"
                                 } else {
-                                    "Éditer le profil"
+                                    "Edit Profile"
                                 };
                                 if ui.button(label).clicked() {
                                     self.profile_editing = !self.profile_editing;
@@ -1667,7 +1667,7 @@ impl App {
                                             self.save.profile_avatar.clone();
                                     }
                                 }
-                                if t::primary_button(ui, "Partager la carte").clicked() {
+                                if t::primary_button(ui, "Share Card").clicked() {
                                     self.share_card_open = true;
                                     self.share_feedback.clear();
                                 }
@@ -1679,21 +1679,21 @@ impl App {
                             ui.add_space(10.0);
                             ui.separator();
                             ui.add_space(8.0);
-                            t::section(ui, "Personnalisation du profil");
+                            t::section(ui, "Profile Customization");
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Pseudo").size(13.0).color(t::muted()));
+                                ui.label(RichText::new("Username").size(13.0).color(t::muted()));
                                 let resp = ui.add(
                                     egui::TextEdit::singleline(&mut self.profile_name_input)
                                         .char_limit(32)
                                         .desired_width(220.0)
-                                        .hint_text("Ton pseudo…"),
+                                        .hint_text("Your username…"),
                                 );
                                 let enter = resp.lost_focus()
                                     && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                if t::primary_button(ui, "Enregistrer").clicked() || enter {
+                                if t::primary_button(ui, "Save").clicked() || enter {
                                     let trimmed = self.profile_name_input.trim().to_owned();
                                     self.save.profile_name = if trimmed.is_empty() {
-                                        "Explorateur".to_owned()
+                                        "Explorer".to_owned()
                                     } else {
                                         trimmed
                                     };
@@ -1705,7 +1705,7 @@ impl App {
                             ui.add_space(6.0);
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(
-                                    RichText::new("Thème de profil")
+                                    RichText::new("Profile Theme")
                                         .size(13.0)
                                         .color(t::muted()),
                                 );
@@ -1737,14 +1737,14 @@ impl App {
 
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Photo de profil").size(13.0).color(t::muted()));
+                                ui.label(RichText::new("Profile Picture").size(13.0).color(t::muted()));
                                 if ui
                                     .add_enabled(
                                         !self.picker_open,
                                         egui::Button::new(if self.picker_open {
-                                            "Sélection…"
+                                            "Selecting…"
                                         } else {
-                                            "Choisir un fichier…"
+                                            "Choose File…"
                                         }),
                                     )
                                     .clicked()
@@ -1754,18 +1754,18 @@ impl App {
                                 let url_resp = ui.add(
                                     egui::TextEdit::singleline(&mut self.profile_avatar_input)
                                         .desired_width(260.0)
-                                        .hint_text("Chemin local ou URL d'image…"),
+                                        .hint_text("Local path or image URL…"),
                                 );
                                 let apply_enter = url_resp.lost_focus()
                                     && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                if ui.button("Appliquer").clicked() || apply_enter {
+                                if ui.button("Apply").clicked() || apply_enter {
                                     let src = self.profile_avatar_input.trim().to_owned();
                                     self.save.profile_avatar = src.clone();
                                     self.persist();
                                     self.load_avatar(&ctx, &src);
                                 }
                                 if !self.save.profile_avatar.is_empty()
-                                    && ui.button("Par défaut").clicked()
+                                    && ui.button("Default").clicked()
                                 {
                                     self.save.profile_avatar.clear();
                                     self.profile_avatar_input.clear();
@@ -1776,7 +1776,7 @@ impl App {
 
                             if self.profile_avatar_loading {
                                 ui.label(
-                                    RichText::new("Chargement de l'image…")
+                                    RichText::new("Loading image…")
                                         .size(12.0)
                                         .color(t::muted()),
                                 );
@@ -1792,7 +1792,7 @@ impl App {
                             ui.add_space(6.0);
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(
-                                    RichText::new("Blocs préférés (max 5)")
+                                    RichText::new("Favorite blocks (max 5)")
                                         .size(13.0)
                                         .color(t::muted()),
                                 );
@@ -1812,7 +1812,7 @@ impl App {
                                     ui.add(
                                         egui::TextEdit::singleline(&mut self.fav_ore_search)
                                             .desired_width(180.0)
-                                            .hint_text("Ajouter un bloc…"),
+                                            .hint_text("Add a block…"),
                                     );
                                     let q = self.fav_ore_search.trim().to_lowercase();
                                     let mut suggestions: Vec<String> = Vec::new();
@@ -1851,7 +1851,7 @@ impl App {
                                 ui.add_space(4.0);
                                 ui.horizontal_wrapped(|ui| {
                                     ui.label(
-                                        RichText::new("Ou icône de minerai :")
+                                        RichText::new("Or ore icon:")
                                             .size(12.0)
                                             .color(t::faint()),
                                     );
@@ -1895,16 +1895,16 @@ impl App {
             w
         };
         ui.horizontal(|ui| {
-            t::stat_tile(ui, "Blocs obtenus", &format!("{done} / {total}"), w - 2.0);
+            t::stat_tile(ui, "Blocks Obtained", &format!("{done} / {total}"), w - 2.0);
             t::stat_tile(
                 ui,
-                "Badges de monde",
+                "World Badges",
                 &format!("{worlds_done} / {}", world_list.len()),
                 w - 2.0,
             );
             t::stat_tile(
                 ui,
-                "Badges de couche",
+                "Layer Badges",
                 &format!("{layer_badges_done} / {}", all_layers.len()),
                 w - 2.0,
             );
@@ -1915,7 +1915,7 @@ impl App {
             t::segmented(
                 ui,
                 &mut self.badge_filter,
-                &[(0, "Tout"), (1, "Badges de monde"), (2, "Badges de couche")],
+                &[(0, "All"), (1, "World Badges"), (2, "Layer Badges")],
             );
         });
         ui.add_space(10.0);
@@ -1926,7 +1926,7 @@ impl App {
             .show(ui, |ui| {
                 // Section Trophées de monde (grands badges)
                 if self.badge_filter == 0 || self.badge_filter == 1 {
-                    t::section(ui, "Badges de monde (grands trophées)");
+                    t::section(ui, "World Badges (Big Trophies)");
                     let (wcols, wcol_w) = grid(ui.available_width(), 220.0, 10.0);
                     let wrows = world_statuses.len().div_ceil(wcols);
                     for r in 0..wrows {
@@ -1978,9 +1978,9 @@ impl App {
                                                     );
                                                     ui.label(
                                                         RichText::new(if complete {
-                                                            "✔ Monde complété".to_owned()
+                                                            "✔ World completed".to_owned()
                                                         } else {
-                                                            format!("{d} / {tt} blocs")
+                                                            format!("{d} / {tt} blocks")
                                                         })
                                                         .size(12.0)
                                                         .color(if complete {
@@ -2008,7 +2008,7 @@ impl App {
 
                 // Section Badges de couches par monde
                 if self.badge_filter == 0 || self.badge_filter == 2 {
-                    t::section(ui, "Badges de couche par monde");
+                    t::section(ui, "Layer Badges by World");
                     for (world, d, tt, complete) in &world_statuses {
                         let complete = *complete;
                         t::card().show(ui, |ui| {
@@ -2021,7 +2021,7 @@ impl App {
                                 ui.label(RichText::new(world).size(16.0).strong().color(t::text()));
                                 if complete {
                                     ui.label(
-                                        RichText::new("✔ Monde complété").size(12.0).color(t::gold()),
+                                        RichText::new("✔ World completed").size(12.0).color(t::gold()),
                                     );
                                 }
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -2097,9 +2097,9 @@ impl App {
                                         })
                                         .response;
                                     resp.on_hover_text(if got {
-                                        format!("Badge débloqué · {layer} ({world})")
+                                        format!("Badge unlocked · {layer} ({world})")
                                     } else {
-                                        format!("{layer} ({world}) : {ld} / {lt} blocs")
+                                        format!("{layer} ({world}): {ld} / {lt} blocks")
                                     });
                                 }
                             });
@@ -2115,14 +2115,14 @@ impl App {
     // ------------------------------------------------------------------
 
     fn games(&mut self, ui: &mut Ui) {
-        t::header(ui, "Mini-jeux", "");
+        t::header(ui, "Mini-Games", "");
         let mut game = self.game;
         if t::segmented(
             ui,
             &mut game,
             &[
-                (Game::Higher, "Plus ou moins"),
-                (Game::Mining, "Simulateur de minage"),
+                (Game::Higher, "Higher or Lower"),
+                (Game::Mining, "Mining Simulator"),
             ],
         ) {
             self.game = game;
@@ -2163,21 +2163,21 @@ impl App {
 
     fn higher_game(&mut self, ui: &mut Ui) {
         if self.data.ores.len() < 2 {
-            ui.label(RichText::new("Pas assez de minerais.").color(t::muted()));
+            ui.label(RichText::new("Not enough ores.").color(t::muted()));
             return;
         }
         ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("Série {}", self.higher_streak)).color(t::text()));
+            ui.label(RichText::new(format!("Streak {}", self.higher_streak)).color(t::text()));
             ui.label(
                 RichText::new(format!(
-                    "Record {}",
+                    "Best {}",
                     self.save.records.get("higher").unwrap_or(&0)
                 ))
                 .color(t::muted()),
             );
         });
         ui.add_space(10.0);
-        ui.label(RichText::new("Lequel est le plus rare ?").color(t::muted()));
+        ui.label(RichText::new("Which ore is rarer?").color(t::muted()));
         ui.add_space(8.0);
         let a = self.data.ores[self.left].clone();
         let b = self.data.ores[self.right].clone();
@@ -2194,13 +2194,13 @@ impl App {
         ui.add_space(14.0);
         ui.horizontal(|ui| {
             if !self.revealed {
-                if ui.button("◀  Gauche").clicked() {
+                if ui.button("◀  Left").clicked() {
                     self.higher(false);
                 }
-                if ui.button("Droite  ▶").clicked() {
+                if ui.button("Right  ▶").clicked() {
                     self.higher(true);
                 }
-            } else if t::primary_button(ui, "Manche suivante").clicked() {
+            } else if t::primary_button(ui, "Next Round").clicked() {
                 self.next_higher_round();
             }
         });
@@ -2214,7 +2214,7 @@ impl App {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.vertical(|ui| {
-                    t::section(ui, "Chance");
+                    t::section(ui, "Luck");
                     let mut luck = self.luck;
                     t::segmented(
                         ui,
@@ -2232,7 +2232,7 @@ impl App {
                 });
                 ui.add_space(14.0);
                 ui.vertical(|ui| {
-                    t::section(ui, "Lot");
+                    t::section(ui, "Batch");
                     let mut batch = self.batch;
                     t::segmented(
                         ui,
@@ -2243,13 +2243,13 @@ impl App {
                 });
                 ui.add_space(14.0);
                 ui.vertical(|ui| {
-                    t::section(ui, "Monde");
-                    filter_combo(ui, "mine-world", "Monde", &mut self.world, &world_list);
+                    t::section(ui, "World");
+                    filter_combo(ui, "mine-world", "World", &mut self.world, &world_list);
                 });
             });
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                if t::primary_button(ui, "Miner").clicked() {
+                if t::primary_button(ui, "Mine").clicked() {
                     self.mine();
                 }
                 t::toggle_chip(ui, &mut self.auto, "Auto-roll");
@@ -2273,10 +2273,10 @@ impl App {
             .len();
         let w = ((ui.available_width() - 16.0) / 3.0).floor();
         ui.horizontal_top(|ui| {
-            t::stat_tile(ui, "Tirages", &self.save.rolls.to_string(), w - 2.0);
+            t::stat_tile(ui, "Rolls", &self.save.rolls.to_string(), w - 2.0);
             t::stat_tile(
                 ui,
-                "Minerais uniques",
+                "Unique Ores",
                 &format!("{unique} / {distinct}"),
                 w - 2.0,
             );
@@ -2285,7 +2285,7 @@ impl App {
                 .show(ui, |ui| {
                     ui.set_width(w - 30.0);
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Dernier drop").size(11.5).color(t::muted()));
+                        ui.label(RichText::new("Last Drop").size(11.5).color(t::muted()));
                         if let Some(o) = self.last_drop.and_then(|i| self.data.ores.get(i)) {
                             ui.horizontal(|ui| {
                                 t::ore_icon(ui, &self.icons, &o.name, 24.0);
@@ -2305,10 +2305,10 @@ impl App {
         ui.add_space(8.0);
         note_label(ui, &self.note);
         ui.add_space(14.0);
-        t::section(ui, "Drops rares récents");
+        t::section(ui, "Recent Rare Drops");
         if self.save.drops.is_empty() {
             ui.label(
-                RichText::new("Aucun drop rare pour l’instant (≥ 1/10 000 ou événement).")
+                RichText::new("No rare drops yet (≥ 1/10,000 or event).")
                     .color(t::faint()),
             );
             return;
@@ -2341,8 +2341,8 @@ impl App {
     fn inventory(&mut self, ui: &mut Ui) {
         t::header(
             ui,
-            "Inventaire & statistiques",
-            "Résultats du simulateur de minage.",
+            "Inventory & Stats",
+            "Mining simulator results.",
         );
         let by_name: HashMap<&str, &Ore> = self
             .data
@@ -2361,19 +2361,11 @@ impl App {
             .filter(|n| self.save.inventory.contains_key(**n))
             .count();
         let tiles = [
-            ("Tirages", self.save.rolls.to_string()),
-            ("Découverts", format!("{} / {}", discovered, by_name.len())),
-            ("Plus rare obtenu", rarest),
+            ("Rolls", self.save.rolls.to_string()),
+            ("Discovered", format!("{} / {}", discovered, by_name.len())),
+            ("Rarest Obtained", rarest),
             (
-                "Record QCM",
-                self.save.records.get("qcm").unwrap_or(&0).to_string(),
-            ),
-            (
-                "Record saisie libre",
-                self.save.records.get("libre").unwrap_or(&0).to_string(),
-            ),
-            (
-                "Record Plus ou moins",
+                "Best Higher/Lower",
                 self.save.records.get("higher").unwrap_or(&0).to_string(),
             ),
         ];
@@ -2387,10 +2379,10 @@ impl App {
         }
         ui.add_space(14.0);
         ui.horizontal_wrapped(|ui| {
-            search_field(ui, &mut self.search, "Rechercher dans l’inventaire…");
-            let mut by_rarity = self.inv_sort == "Rareté";
-            if t::segmented(ui, &mut by_rarity, &[(false, "Quantité"), (true, "Rareté")]) {
-                self.inv_sort = if by_rarity { "Rareté" } else { "Quantité" }.into();
+            search_field(ui, &mut self.search, "Search inventory…");
+            let mut by_rarity = self.inv_sort == "Rarity";
+            if t::segmented(ui, &mut by_rarity, &[(false, "Quantity"), (true, "Rarity")]) {
+                self.inv_sort = if by_rarity { "Rarity" } else { "Quantity" }.into();
             }
         });
         ui.add_space(10.0);
@@ -2401,7 +2393,7 @@ impl App {
             .iter()
             .filter(|(n, _)| n.to_lowercase().contains(&query))
             .collect();
-        if self.inv_sort == "Rareté" {
+        if self.inv_sort == "Rarity" {
             items.sort_by(|a, b| {
                 rarity_for(&self.data, b.0).total_cmp(&rarity_for(&self.data, a.0))
             });
@@ -2413,9 +2405,9 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.label(
                     RichText::new(if self.save.inventory.is_empty() {
-                        "Inventaire vide — lance le simulateur de minage dans Mini-jeux."
+                        "Inventory is empty — run the mining simulator in Mini-Games."
                     } else {
-                        "Aucun résultat."
+                        "No results."
                     })
                     .color(t::muted()),
                 );
@@ -2470,7 +2462,7 @@ impl App {
     // ------------------------------------------------------------------
 
     fn settings(&mut self, ui: &mut Ui) {
-        t::header(ui, "Paramètres", "");
+        t::header(ui, "Settings", "");
         let ctx = ui.ctx().clone();
         ScrollArea::vertical()
             .id_salt("settings")
@@ -2479,7 +2471,7 @@ impl App {
                 ui.set_max_width(720.0);
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    t::section(ui, "Thème de l'application");
+                    t::section(ui, "App Theme");
                     ui.horizontal_wrapped(|ui| {
                         let current_id = t::palette().id;
                         for th in &t::APP_THEMES {
@@ -2509,10 +2501,10 @@ impl App {
                 ui.add_space(10.0);
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    t::section(ui, "Classeur");
+                    t::section(ui, "Workbook");
                     ui.label(
                         RichText::new(if self.data.source.is_empty() {
-                            "Introuvable"
+                            "Not found"
                         } else {
                             &self.data.source
                         })
@@ -2520,7 +2512,7 @@ impl App {
                         .color(t::text()),
                     );
                     ui.add_space(8.0);
-                    if ui.button("Recharger le classeur").clicked() {
+                    if ui.button("Reload Workbook").clicked() {
                         self.reload_workbook(&ctx);
                     }
                     if !self.note.is_empty() {
@@ -2530,10 +2522,10 @@ impl App {
                 ui.add_space(10.0);
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    t::section(ui, "Icônes du wiki");
+                    t::section(ui, "Wiki Icons");
                     ui.label(
                         RichText::new(format!(
-                            "{} / {} chargées · {} introuvables",
+                            "{} / {} loaded · {} not found",
                             self.icons.loaded(),
                             self.icons.total(),
                             self.icons.failed()
@@ -2542,13 +2534,13 @@ impl App {
                     );
                     ui.label(
                         RichText::new(
-                            "Source : rex-reincarnated.fandom.com · cache dans ~/.cache/rex-reincarnated/icons",
+                            "Source: rex-reincarnated.fandom.com · cached in ~/.cache/rex-reincarnated/icons",
                         )
                         .size(12.0)
                         .color(t::muted()),
                     );
                     ui.add_space(8.0);
-                    if ui.button("Retélécharger les icônes").clicked() {
+                    if ui.button("Redownload Icons").clicked() {
                         let jobs = Self::icon_jobs(&self.data, &self.save);
                         self.icons.reload_all(&ctx, jobs);
                     }
@@ -2556,19 +2548,19 @@ impl App {
                 ui.add_space(10.0);
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    t::section(ui, "Réinitialisation");
+                    t::section(ui, "Reset");
                     ui.horizontal(|ui| {
-                        if t::danger_button(ui, "Inventaire et historique").clicked() {
+                        if t::danger_button(ui, "Inventory & History").clicked() {
                             self.confirm_inventory = true;
                         }
-                        if t::danger_button(ui, "Records des mini-jeux").clicked() {
+                        if t::danger_button(ui, "Mini-Game Records").clicked() {
                             self.confirm_records = true;
                         }
                     });
                     ui.add_space(6.0);
                     ui.label(
                         RichText::new(
-                            "Sauvegarde automatique dans ~/.local/share/rex-reincarnated/save.json",
+                            "Auto-saved to ~/.local/share/rex-reincarnated/save.json",
                         )
                         .size(12.0)
                         .color(t::faint()),
@@ -2579,7 +2571,7 @@ impl App {
 
     fn reload_workbook(&mut self, ctx: &egui::Context) {
         let Some(p) = discover(&self.save) else {
-            self.note = "Aucun classeur trouvé.".into();
+            self.note = "No workbook found.".into();
             return;
         };
         match parse(&p) {
@@ -2604,7 +2596,7 @@ impl App {
                 self.last_drop = None;
                 self.icons = Icons::new(ctx, Self::icon_jobs(&self.data, &self.save));
                 self.persist();
-                self.note = "Classeur rechargé.".into();
+                self.note = "Workbook reloaded.".into();
             }
             Err(e) => self.note = e,
         }
