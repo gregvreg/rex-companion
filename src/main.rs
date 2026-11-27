@@ -5,6 +5,7 @@ mod discord;
 mod icons;
 mod pages;
 mod theme;
+mod updater;
 
 use calamine::{open_workbook_auto, Data, Reader};
 use eframe::egui;
@@ -187,6 +188,12 @@ struct App {
     rng_luck_input: String,
     drop_search: String,
     backup_status: String,
+    update_tx: Sender<updater::UpdateEvent>,
+    update_rx: Receiver<updater::UpdateEvent>,
+    update_busy: bool,
+    update_status: String,
+    update_error: bool,
+    update_available: Option<updater::ReleaseInfo>,
 }
 
 struct DecodedImageFrame {
@@ -1240,6 +1247,7 @@ impl App {
         let (avatar_tx, avatar_rx) = mpsc::channel();
         let (picker_tx, picker_rx) = mpsc::channel();
         let (discord_tx, discord_rx) = mpsc::channel();
+        let (update_tx, update_rx) = mpsc::channel();
         let image_inflight = Arc::new(Mutex::new(HashSet::new()));
         let icon_jobs = Self::icon_jobs(&data, &save);
         let profile_name_input = if save.profile_name.is_empty() {
@@ -1315,6 +1323,12 @@ impl App {
             rng_luck_input: "1".into(),
             drop_search: String::new(),
             backup_status: String::new(),
+            update_tx,
+            update_rx,
+            update_busy: false,
+            update_status: String::new(),
+            update_error: false,
+            update_available: None,
         };
         if !a.save.profile_avatar.is_empty() && !a.save.profile_avatar.starts_with("ore:") {
             let src = a.save.profile_avatar.clone();
@@ -1322,6 +1336,59 @@ impl App {
         }
         a.persist();
         a
+    }
+    fn check_for_updates(&mut self, ctx: &egui::Context) {
+        if self.update_busy {
+            return;
+        }
+        self.update_busy = true;
+        self.update_error = false;
+        self.update_status = "Checking GitHub for updates…".into();
+        updater::spawn_check(self.update_tx.clone(), ctx.clone());
+    }
+    fn install_update(&mut self, ctx: &egui::Context) {
+        if self.update_busy {
+            return;
+        }
+        let Some(info) = self.update_available.clone() else {
+            return;
+        };
+        self.update_busy = true;
+        self.update_error = false;
+        updater::spawn_install(info, self.update_tx.clone(), ctx.clone());
+    }
+    fn poll_updater(&mut self, ctx: &egui::Context) {
+        while let Ok(ev) = self.update_rx.try_recv() {
+            match ev {
+                updater::UpdateEvent::UpToDate { latest_tag } => {
+                    self.update_busy = false;
+                    self.update_error = false;
+                    self.update_available = None;
+                    self.update_status = format!("Already up to date ({latest_tag}).");
+                }
+                updater::UpdateEvent::Available(info) => {
+                    self.update_busy = false;
+                    self.update_error = false;
+                    self.update_status = format!("New version available: {}", info.tag);
+                    self.update_available = Some(info);
+                }
+                updater::UpdateEvent::Downloading(msg) => {
+                    self.update_status = msg;
+                }
+                updater::UpdateEvent::ReadyToRestart(msg) => {
+                    self.update_busy = false;
+                    self.update_error = false;
+                    self.update_status = msg;
+                    self.persist();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                updater::UpdateEvent::Error(err) => {
+                    self.update_busy = false;
+                    self.update_error = true;
+                    self.update_status = err;
+                }
+            }
+        }
     }
     fn persist(&self) {
         if let Ok(b) = serde_json::to_vec_pretty(&self.save) {
@@ -1834,6 +1901,7 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_avatar(ctx);
         self.poll_discord(ctx);
+        self.poll_updater(ctx);
         if let Some(action) = self.share_pending_action {
             let screenshot = ctx.input(|i| {
                 i.raw.events.iter().find_map(|e| match e {

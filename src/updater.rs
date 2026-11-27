@@ -1,0 +1,352 @@
+//! Vérification et installation des mises à jour depuis GitHub Releases (Linux & Windows).
+
+use crate::{config_dir, curl_bin, no_window};
+use serde::Deserialize;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::mpsc::Sender,
+    thread,
+};
+
+pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+const LATEST_RELEASE_API: &str =
+    "https://api.github.com/repos/gregvreg/rex-companion/releases/latest";
+
+#[derive(Clone, Debug)]
+pub struct ReleaseInfo {
+    pub tag: String,
+    pub html_url: String,
+    pub asset_name: String,
+    pub asset_url: String,
+}
+
+#[derive(Debug)]
+pub enum UpdateEvent {
+    UpToDate { latest_tag: String },
+    Available(ReleaseInfo),
+    Downloading(String),
+    ReadyToRestart(String),
+    Error(String),
+}
+
+#[derive(Deserialize)]
+struct GhRelease {
+    tag_name: String,
+    #[serde(default)]
+    html_url: String,
+    #[serde(default)]
+    assets: Vec<GhAsset>,
+}
+
+#[derive(Deserialize)]
+struct GhAsset {
+    name: String,
+    browser_download_url: String,
+}
+
+pub fn parse_semver(tag: &str) -> Option<(u32, u32, u32)> {
+    let clean = tag.trim().trim_start_matches(['v', 'V']);
+    let core = clean.split('-').next().unwrap_or(clean);
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().unwrap_or("0").parse().ok()?;
+    let patch = parts.next().unwrap_or("0").parse().ok()?;
+    Some((major, minor, patch))
+}
+
+pub fn is_newer(latest_tag: &str, current: &str) -> bool {
+    match (parse_semver(latest_tag), parse_semver(current)) {
+        (Some(l), Some(c)) => l > c,
+        _ => latest_tag.trim().trim_start_matches('v') != current.trim().trim_start_matches('v'),
+    }
+}
+
+fn pick_asset_for_platform(assets: &[GhAsset], windows: bool) -> Option<&GhAsset> {
+    if windows {
+        assets
+            .iter()
+            .find(|a| {
+                let n = a.name.to_lowercase();
+                n.contains("windows") && n.ends_with(".exe")
+            })
+            .or_else(|| {
+                assets.iter().find(|a| {
+                    let n = a.name.to_lowercase();
+                    n.contains("windows") && n.ends_with(".zip")
+                })
+            })
+    } else {
+        assets.iter().find(|a| {
+            let n = a.name.to_lowercase();
+            n.contains("linux") && n.ends_with(".tar.gz")
+        })
+    }
+}
+
+pub fn spawn_check(tx: Sender<UpdateEvent>, ctx: eframe::egui::Context) {
+    thread::spawn(move || {
+        match fetch_latest_release() {
+            Ok(rel) => {
+                if is_newer(&rel.tag_name, CURRENT_VERSION) {
+                    let is_win = cfg!(windows);
+                    if let Some(asset) = pick_asset_for_platform(&rel.assets, is_win) {
+                        let _ = tx.send(UpdateEvent::Available(ReleaseInfo {
+                            tag: rel.tag_name,
+                            html_url: rel.html_url,
+                            asset_name: asset.name.clone(),
+                            asset_url: asset.browser_download_url.clone(),
+                        }));
+                    } else {
+                        let _ = tx.send(UpdateEvent::Error(format!(
+                            "Release {} found, but no matching binary for this OS yet (CI may still be building).",
+                            rel.tag_name
+                        )));
+                    }
+                } else {
+                    let _ = tx.send(UpdateEvent::UpToDate {
+                        latest_tag: rel.tag_name,
+                    });
+                }
+            }
+            Err(e) => {
+                let _ = tx.send(UpdateEvent::Error(e));
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
+pub fn spawn_install(info: ReleaseInfo, tx: Sender<UpdateEvent>, ctx: eframe::egui::Context) {
+    thread::spawn(move || {
+        let _ = tx.send(UpdateEvent::Downloading(format!(
+            "Downloading {}…",
+            info.asset_name
+        )));
+        ctx.request_repaint();
+
+        match download_and_apply(&info) {
+            Ok(msg) => {
+                let _ = tx.send(UpdateEvent::ReadyToRestart(msg));
+            }
+            Err(e) => {
+                let _ = tx.send(UpdateEvent::Error(e));
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
+fn fetch_latest_release() -> Result<GhRelease, String> {
+    let mut cmd = Command::new(curl_bin());
+    no_window(&mut cmd);
+    let output = cmd
+        .args([
+            "-L",
+            "--proto",
+            "=https",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--max-time",
+            "15",
+            "--connect-timeout",
+            "5",
+            "--header",
+            "Accept: application/vnd.github+json",
+            "-A",
+            "REx-Companion-Updater",
+            LATEST_RELEASE_API,
+        ])
+        .output()
+        .map_err(|e| format!("curl unavailable: {e}"))?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(if err.is_empty() {
+            "Failed to check GitHub releases.".into()
+        } else {
+            format!("GitHub API error: {err}")
+        });
+    }
+    serde_json::from_slice(&output.stdout).map_err(|e| format!("Invalid GitHub JSON: {e}"))
+}
+
+fn download_file(url: &str, dest: &Path) -> Result<(), String> {
+    let mut cmd = Command::new(curl_bin());
+    no_window(&mut cmd);
+    let output = cmd
+        .args([
+            "-L",
+            "--proto",
+            "=https",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--max-time",
+            "180",
+            "--connect-timeout",
+            "10",
+            "-A",
+            "REx-Companion-Updater",
+            "-o",
+            &dest.display().to_string(),
+            url,
+        ])
+        .output()
+        .map_err(|e| format!("curl unavailable: {e}"))?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(format!("Download failed: {err}"));
+    }
+    Ok(())
+}
+
+fn download_and_apply(info: &ReleaseInfo) -> Result<String, String> {
+    let tmp_dir = std::env::temp_dir().join(format!("rex-companion-update-{}", info.tag));
+    let _ = fs::remove_dir_all(&tmp_dir);
+    fs::create_dir_all(&tmp_dir).map_err(|e| format!("Could not create temp dir: {e}"))?;
+    let archive_path = tmp_dir.join(&info.asset_name);
+    download_file(&info.asset_url, &archive_path)?;
+
+    #[cfg(windows)]
+    {
+        if info.asset_name.to_lowercase().ends_with(".exe") {
+            Command::new(&archive_path)
+                .arg("/CLOSEAPPLICATIONS")
+                .spawn()
+                .map_err(|e| format!("Could not launch installer: {e}"))?;
+            return Ok(format!(
+                "Installer for {} launched. Closing app to finish update…",
+                info.tag
+            ));
+        }
+        return Err(format!(
+            "Downloaded {} to {}. Extract it to replace your current folder.",
+            info.asset_name,
+            archive_path.display()
+        ));
+    }
+
+    #[cfg(not(windows))]
+    {
+        let extract_dir = tmp_dir.join("extracted");
+        fs::create_dir_all(&extract_dir)
+            .map_err(|e| format!("Could not create extract dir: {e}"))?;
+        let status = Command::new("tar")
+            .args([
+                "-xzf",
+                &archive_path.display().to_string(),
+                "-C",
+                &extract_dir.display().to_string(),
+            ])
+            .status()
+            .map_err(|e| format!("tar unavailable: {e}"))?;
+        if !status.success() {
+            return Err("Failed to extract downloaded .tar.gz archive.".into());
+        }
+
+        let new_bin = find_file_named(&extract_dir, "rex-companion")
+            .ok_or_else(|| "rex-companion binary not found inside archive.".to_owned())?;
+
+        // Update bundled workbook in ~/.local/share/rex-reincarnated if present
+        if let Some(xlsx) = find_first_xlsx(&extract_dir) {
+            let data_dir = config_dir();
+            let _ = fs::create_dir_all(&data_dir);
+            if let Some(name) = xlsx.file_name() {
+                let _ = fs::copy(&xlsx, data_dir.join(name));
+            }
+        }
+
+        let target_exe = std::env::current_exe()
+            .map_err(|e| format!("Could not locate current executable: {e}"))?;
+        let staged = target_exe.with_extension("new");
+        fs::copy(&new_bin, &staged)
+            .map_err(|e| format!("Could not write new binary next to {}: {e}", target_exe.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&staged, fs::Permissions::from_mode(0o755));
+        }
+        fs::rename(&staged, &target_exe)
+            .map_err(|e| format!("Could not replace executable {}: {e}", target_exe.display()))?;
+
+        let _ = fs::remove_dir_all(&tmp_dir);
+        let _ = Command::new(&target_exe).spawn();
+        Ok(format!("Updated to {}! Restarting…", info.tag))
+    }
+}
+
+#[cfg(not(windows))]
+fn find_file_named(dir: &Path, target: &str) -> Option<PathBuf> {
+    for entry in fs::read_dir(dir).ok()?.flatten() {
+        let p = entry.path();
+        if p.is_file() && p.file_name().is_some_and(|n| n == target) {
+            return Some(p);
+        }
+        if p.is_dir() {
+            if let Some(found) = find_file_named(&p, target) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn find_first_xlsx(dir: &Path) -> Option<PathBuf> {
+    for entry in fs::read_dir(dir).ok()?.flatten() {
+        let p = entry.path();
+        if p.is_file()
+            && p.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("xlsx"))
+        {
+            return Some(p);
+        }
+        if p.is_dir() {
+            if let Some(found) = find_first_xlsx(&p) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compares_semver_versions() {
+        assert!(is_newer("v1.2.0", "1.1.0"));
+        assert!(is_newer("v2.0.0", "1.9.9"));
+        assert!(!is_newer("v1.1.0", "1.1.0"));
+        assert!(!is_newer("v1.0.9", "1.1.0"));
+    }
+
+    #[test]
+    fn picks_platform_specific_assets() {
+        let assets = vec![
+            GhAsset {
+                name: "rex-companion-v1.2.0-linux-x86_64.tar.gz".into(),
+                browser_download_url: "https://example/linux.tar.gz".into(),
+            },
+            GhAsset {
+                name: "rex-companion-v1.2.0-windows-x86_64.zip".into(),
+                browser_download_url: "https://example/win.zip".into(),
+            },
+            GhAsset {
+                name: "rex-companion-v1.2.0-windows-x86_64-setup.exe".into(),
+                browser_download_url: "https://example/win-setup.exe".into(),
+            },
+        ];
+        assert_eq!(
+            pick_asset_for_platform(&assets, true).unwrap().name,
+            "rex-companion-v1.2.0-windows-x86_64-setup.exe"
+        );
+        assert_eq!(
+            pick_asset_for_platform(&assets, false).unwrap().name,
+            "rex-companion-v1.2.0-linux-x86_64.tar.gz"
+        );
+    }
+}

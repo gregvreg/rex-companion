@@ -2896,6 +2896,59 @@ impl App {
                 ui.add_space(10.0);
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
+                    t::section(ui, "Updates");
+                    ui.label(
+                        RichText::new(format!("Current version: v{}", updater::CURRENT_VERSION))
+                            .color(t::text()),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal_wrapped(|ui| {
+                        let check_label = if self.update_busy {
+                            "Working…"
+                        } else {
+                            "Check for Updates"
+                        };
+                        if ui
+                            .add_enabled(!self.update_busy, egui::Button::new(check_label))
+                            .clicked()
+                        {
+                            self.check_for_updates(&ctx);
+                        }
+                        if let Some(info) = self.update_available.clone() {
+                            if ui
+                                .add_enabled(
+                                    !self.update_busy,
+                                    egui::Button::new(
+                                        RichText::new(format!("Update to {}", info.tag))
+                                            .strong()
+                                            .color(Color32::from_rgb(16, 18, 22)),
+                                    )
+                                    .fill(t::accent()),
+                                )
+                                .clicked()
+                            {
+                                self.install_update(&ctx);
+                            }
+                            if !info.html_url.is_empty() {
+                                ui.hyperlink_to("Release notes", &info.html_url);
+                            }
+                        }
+                    });
+                    if !self.update_status.is_empty() {
+                        ui.add_space(6.0);
+                        let color = if self.update_error {
+                            t::danger()
+                        } else if self.update_available.is_some() {
+                            t::success()
+                        } else {
+                            t::muted()
+                        };
+                        ui.label(RichText::new(&self.update_status).size(12.5).color(color));
+                    }
+                });
+                ui.add_space(10.0);
+                t::card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
                     t::section(ui, "Discord Tracker");
                     ui.label(
                         RichText::new(
