@@ -29,9 +29,10 @@ jobs:
       - name: Package Linux archive
         run: |
           PKG="rex-companion-${GITHUB_REF_NAME}-linux-x86_64"
-          mkdir -p "$PKG/data"
+          mkdir -p "$PKG/data" "$PKG/assets"
           cp target/release/rex-companion "$PKG/"
           cp data/*.xlsx "$PKG/data/"
+          cp assets/icon.png "$PKG/assets/"
           cp install.sh uninstall.sh README.md "$PKG/"
           tar -czf "${PKG}.tar.gz" "$PKG"
 

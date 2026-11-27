@@ -14,7 +14,7 @@ pub struct ProfileTheme {
     pub border: Color32,
 }
 
-pub const PROFILE_THEMES: [ProfileTheme; 7] = [
+pub const PROFILE_THEMES: [ProfileTheme; 12] = [
     ProfileTheme {
         id: "cobalt",
         label: "Cobalt",
@@ -77,6 +77,51 @@ pub const PROFILE_THEMES: [ProfileTheme; 7] = [
         accent: Color32::from_rgb(196, 202, 214),
         card_tint: Color32::from_rgb(18, 19, 22),
         border: Color32::from_rgb(82, 88, 98),
+    },
+    ProfileTheme {
+        id: "zenith",
+        label: "Zenith Neon",
+        banner_top: Color32::from_rgb(32, 128, 36),
+        banner_bottom: Color32::from_rgb(118, 22, 118),
+        accent: Color32::from_rgb(56, 255, 25),
+        card_tint: Color32::from_rgb(18, 16, 24),
+        border: Color32::from_rgb(180, 56, 200),
+    },
+    ProfileTheme {
+        id: "imaginary",
+        label: "Imaginary",
+        banner_top: Color32::from_rgb(142, 126, 78),
+        banner_bottom: Color32::from_rgb(76, 102, 138),
+        accent: Color32::from_rgb(255, 232, 158),
+        card_tint: Color32::from_rgb(22, 23, 30),
+        border: Color32::from_rgb(196, 225, 255),
+    },
+    ProfileTheme {
+        id: "sakura",
+        label: "Sakura",
+        banner_top: Color32::from_rgb(154, 68, 116),
+        banner_bottom: Color32::from_rgb(74, 34, 64),
+        accent: Color32::from_rgb(255, 164, 212),
+        card_tint: Color32::from_rgb(28, 20, 27),
+        border: Color32::from_rgb(194, 102, 152),
+    },
+    ProfileTheme {
+        id: "solar",
+        label: "Solar Flare",
+        banner_top: Color32::from_rgb(168, 76, 26),
+        banner_bottom: Color32::from_rgb(86, 32, 14),
+        accent: Color32::from_rgb(255, 168, 72),
+        card_tint: Color32::from_rgb(30, 21, 17),
+        border: Color32::from_rgb(212, 114, 48),
+    },
+    ProfileTheme {
+        id: "cyber",
+        label: "Cyber Cyan",
+        banner_top: Color32::from_rgb(18, 118, 138),
+        banner_bottom: Color32::from_rgb(48, 22, 92),
+        accent: Color32::from_rgb(0, 240, 255),
+        card_tint: Color32::from_rgb(14, 15, 26),
+        border: Color32::from_rgb(64, 198, 230),
     },
 ];
 
@@ -221,124 +266,139 @@ fn monogram(name: &str) -> String {
         .unwrap_or_else(|| "?".to_owned())
 }
 
-/// Dessine un badge de couche style Discord (écusson / hexagone / cristal).
+/// Draws a polished crystalline/medallion layer badge (with special styling for Cave Exclusive).
 pub fn paint_layer_badge(ui: &Ui, rect: Rect, world: &str, layer: &str, unlocked: bool) {
     let p = ui.painter();
     let c = rect.center();
-    let r = rect.width().min(rect.height()) * 0.46;
-    let accent = layer_accent(world, layer);
-    let shape_kind = hash_str(layer) % 4;
+    let r = rect.width().min(rect.height()) * 0.47;
+    let is_cave_excl = layer.eq_ignore_ascii_case("cave exclusive");
+    let accent = if is_cave_excl {
+        t::lerp_color(world_accent(world), Color32::from_rgb(188, 128, 255), 0.55)
+    } else {
+        layer_accent(world, layer)
+    };
+    let highlight = t::lerp_color(accent, Color32::WHITE, 0.45);
+    let deep = t::lerp_color(accent, Color32::from_rgb(10, 12, 18), 0.55);
+    let shape_kind = if is_cave_excl { 1 } else { hash_str(layer) % 4 };
 
-    let fill = if unlocked {
-        accent.gamma_multiply(0.22)
-    } else {
-        t::sunken()
-    };
-    let core_fill = if unlocked {
-        accent.gamma_multiply(0.85)
-    } else {
-        t::raised()
-    };
-    let stroke_col = if unlocked {
-        accent
-    } else {
-        t::border().gamma_multiply(1.2)
-    };
-    let stroke_w = (r * 0.13).clamp(1.2, 2.4);
-
-    let pts = match shape_kind {
-        // Hexagone vertical
-        0 => regular_polygon(c, r, 6, -std::f32::consts::FRAC_PI_2),
-        // Losange / cristal
-        1 => vec![
-            Pos2::new(c.x, c.y - r),
-            Pos2::new(c.x + r * 0.82, c.y),
-            Pos2::new(c.x, c.y + r),
-            Pos2::new(c.x - r * 0.82, c.y),
-        ],
-        // Écusson
-        2 => vec![
-            Pos2::new(c.x - r * 0.82, c.y - r * 0.72),
-            Pos2::new(c.x + r * 0.82, c.y - r * 0.72),
-            Pos2::new(c.x + r * 0.82, c.y + r * 0.12),
-            Pos2::new(c.x, c.y + r * 0.96),
-            Pos2::new(c.x - r * 0.82, c.y + r * 0.12),
-        ],
-        // Octogone
-        _ => regular_polygon(c, r, 8, std::f32::consts::FRAC_PI_8),
+    let poly = |rad: f32| -> Vec<Pos2> {
+        match shape_kind {
+            0 => regular_polygon(c, rad, 6, -std::f32::consts::FRAC_PI_2),
+            1 => vec![
+                Pos2::new(c.x, c.y - rad),
+                Pos2::new(c.x + rad * 0.80, c.y),
+                Pos2::new(c.x, c.y + rad),
+                Pos2::new(c.x - rad * 0.80, c.y),
+            ],
+            2 => vec![
+                Pos2::new(c.x - rad * 0.82, c.y - rad * 0.72),
+                Pos2::new(c.x + rad * 0.82, c.y - rad * 0.72),
+                Pos2::new(c.x + rad * 0.82, c.y + rad * 0.14),
+                Pos2::new(c.x, c.y + rad * 0.96),
+                Pos2::new(c.x - rad * 0.82, c.y + rad * 0.14),
+            ],
+            _ => regular_polygon(c, rad, 8, std::f32::consts::FRAC_PI_8),
+        }
     };
 
     if unlocked {
-        // Halo discret style badge Discord
-        p.circle_filled(c, r * 1.05, accent.gamma_multiply(0.12));
+        p.circle_filled(c, r * 1.15, accent.gamma_multiply(0.10));
+        p.circle_filled(c, r * 0.92, accent.gamma_multiply(0.16));
     }
+
+    let stroke_w = (r * 0.12).clamp(1.2, 2.4);
     p.add(egui::Shape::convex_polygon(
-        pts.clone(),
-        fill,
-        Stroke::new(stroke_w, stroke_col),
+        poly(r),
+        if unlocked { deep } else { t::sunken() },
+        Stroke::new(
+            stroke_w,
+            if unlocked {
+                highlight
+            } else {
+                t::border().gamma_multiply(1.2)
+            },
+        ),
     ));
 
-    // Coeur interne
-    let inner_r = r * 0.64;
-    let inner_pts = match shape_kind {
-        0 => regular_polygon(c, inner_r, 6, -std::f32::consts::FRAC_PI_2),
-        1 => vec![
-            Pos2::new(c.x, c.y - inner_r),
-            Pos2::new(c.x + inner_r * 0.82, c.y),
-            Pos2::new(c.x, c.y + inner_r),
-            Pos2::new(c.x - inner_r * 0.82, c.y),
-        ],
-        2 => vec![
-            Pos2::new(c.x - inner_r * 0.82, c.y - inner_r * 0.72),
-            Pos2::new(c.x + inner_r * 0.82, c.y - inner_r * 0.72),
-            Pos2::new(c.x + inner_r * 0.82, c.y + inner_r * 0.12),
-            Pos2::new(c.x, c.y + inner_r * 0.96),
-            Pos2::new(c.x - inner_r * 0.82, c.y + inner_r * 0.12),
-        ],
-        _ => regular_polygon(c, inner_r, 8, std::f32::consts::FRAC_PI_8),
-    };
+    // Inner beveled rim
     p.add(egui::Shape::convex_polygon(
-        inner_pts,
-        core_fill,
-        Stroke::NONE,
+        poly(r * 0.78),
+        if unlocked {
+            accent.gamma_multiply(0.92)
+        } else {
+            t::raised()
+        },
+        Stroke::new(
+            (r * 0.06).clamp(0.8, 1.4),
+            if unlocked {
+                highlight.gamma_multiply(0.65)
+            } else {
+                Color32::TRANSPARENT
+            },
+        ),
     ));
 
-    // Reflet / symbole central
+    // Top-left crystal facet shine
     if unlocked {
-        let shine = Pos2::new(c.x - r * 0.24, c.y - r * 0.28);
-        p.circle_filled(shine, (r * 0.16).max(1.5), Color32::WHITE.gamma_multiply(0.45));
+        let top_facet = vec![
+            Pos2::new(c.x, c.y - r * 0.70),
+            Pos2::new(c.x + r * 0.42, c.y - r * 0.18),
+            Pos2::new(c.x - r * 0.42, c.y - r * 0.18),
+        ];
+        p.add(egui::Shape::convex_polygon(
+            top_facet,
+            Color32::WHITE.gamma_multiply(0.22),
+            Stroke::NONE,
+        ));
     }
 
-    let glyph = monogram(layer);
-    let font_size = (r * (if glyph.len() > 1 { 0.56 } else { 0.70 })).max(8.5);
+    let glyph = if is_cave_excl {
+        "CE".to_owned()
+    } else {
+        monogram(layer)
+    };
+    let font_size = (r * (if glyph.len() > 1 { 0.54 } else { 0.68 })).max(8.5);
+    if unlocked {
+        p.text(
+            c + Vec2::new(0.0, 1.4),
+            Align2::CENTER_CENTER,
+            &glyph,
+            FontId::proportional(font_size),
+            Color32::from_black_alpha(110),
+        );
+    }
     p.text(
         c + Vec2::new(0.0, 0.5),
         Align2::CENTER_CENTER,
         glyph,
         FontId::proportional(font_size),
         if unlocked {
-            Color32::from_rgb(16, 19, 24)
+            Color32::from_rgb(248, 250, 255)
         } else {
             t::faint()
         },
     );
 }
 
-/// Dessine un grand badge de monde style Discord (médaillon couronné / étoilé, plus imposant).
+/// Draws a prestigious crowned world medallion badge.
 pub fn paint_world_badge(ui: &Ui, rect: Rect, world: &str, unlocked: bool) {
     let p = ui.painter();
     let c = rect.center();
-    let r = rect.width().min(rect.height()) * 0.46;
+    let r = rect.width().min(rect.height()) * 0.47;
     let accent = world_accent(world);
-    let rim_col = if unlocked { t::gold() } else { t::border() };
+    let highlight = t::lerp_color(accent, Color32::WHITE, 0.45);
+    let deep = t::lerp_color(accent, Color32::from_rgb(10, 12, 18), 0.55);
+    let gold = Color32::from_rgb(248, 206, 88);
+    let gold_hi = Color32::from_rgb(255, 240, 178);
+    let rim_col = if unlocked { gold } else { t::border() };
 
     if unlocked {
-        p.circle_filled(c, r * 1.12, t::gold().gamma_multiply(0.12));
-        p.circle_filled(c, r * 0.98, accent.gamma_multiply(0.18));
+        p.circle_filled(c, r * 1.18, gold.gamma_multiply(0.10));
+        p.circle_filled(c, r * 1.00, accent.gamma_multiply(0.18));
     }
 
-    // Couronne / rayons extérieurs (étoile à 8 branches derrière le médaillon)
-    let rays = star_points(c, r * 1.02, r * 0.78, 8, -std::f32::consts::FRAC_PI_2);
+    // 8-point starburst behind medallion
+    let rays = star_points(c, r * 1.04, r * 0.78, 8, -std::f32::consts::FRAC_PI_2);
     for i in 0..8 {
         let a = rays[i * 2];
         let prev = rays[(i * 2 + 15) % 16];
@@ -346,58 +406,82 @@ pub fn paint_world_badge(ui: &Ui, rect: Rect, world: &str, unlocked: bool) {
         p.add(egui::Shape::convex_polygon(
             vec![prev, a, next, c],
             if unlocked {
-                t::gold().gamma_multiply(0.75)
+                if i % 2 == 0 {
+                    gold.gamma_multiply(0.88)
+                } else {
+                    t::lerp_color(gold, accent, 0.35).gamma_multiply(0.75)
+                }
             } else {
                 t::raised()
             },
             Stroke::new(
-                (r * 0.05).clamp(0.8, 1.5),
-                if unlocked { t::gold() } else { t::border() },
+                (r * 0.045).clamp(0.7, 1.4),
+                if unlocked { gold_hi } else { t::border() },
             ),
         ));
     }
 
-    // Anneau principal
-    p.circle_filled(c, r * 0.78, if unlocked { t::sunken() } else { t::raised() });
+    // Outer metallic ring
+    p.circle_filled(c, r * 0.80, if unlocked { deep } else { t::raised() });
     p.circle_stroke(
         c,
-        r * 0.78,
-        Stroke::new((r * 0.11).clamp(1.5, 3.2), rim_col),
+        r * 0.80,
+        Stroke::new((r * 0.11).clamp(1.6, 3.2), rim_col),
     );
+    if unlocked {
+        p.circle_stroke(
+            c,
+            r * 0.70,
+            Stroke::new((r * 0.045).clamp(0.8, 1.4), highlight.gamma_multiply(0.65)),
+        );
+    }
 
-    // Coeur coloré du monde
+    // Inner gemstone core
     p.circle_filled(
         c,
-        r * 0.62,
+        r * 0.64,
         if unlocked {
             accent
         } else {
             t::sunken()
         },
     );
-
-    // Petite couronne / étoile au sommet du médaillon
     if unlocked {
-        let top = Pos2::new(c.x, c.y - r * 0.86);
-        let crown_r = (r * 0.22).max(3.5);
-        let star = star_points(top, crown_r, crown_r * 0.45, 4, -std::f32::consts::FRAC_PI_2);
+        // Upper glossy highlight arc
+        let gloss_c = Pos2::new(c.x - r * 0.12, c.y - r * 0.22);
+        p.circle_filled(gloss_c, r * 0.32, Color32::WHITE.gamma_multiply(0.20));
+    }
+
+    // Top crown star
+    if unlocked {
+        let top = Pos2::new(c.x, c.y - r * 0.88);
+        let crown_r = (r * 0.23).max(3.5);
+        let star = star_points(top, crown_r, crown_r * 0.44, 4, -std::f32::consts::FRAC_PI_2);
         p.add(egui::Shape::convex_polygon(
             star,
-            t::gold(),
-            Stroke::new(1.0_f32, Color32::from_rgb(255, 240, 185)),
+            gold_hi,
+            Stroke::new(1.0_f32, gold),
         ));
     }
 
-    // Monogramme du monde au centre
     let glyph = monogram(world);
     let font_size = (r * (if glyph.len() > 1 { 0.56 } else { 0.68 })).max(10.0);
+    if unlocked {
+        p.text(
+            c + Vec2::new(0.0, 1.5),
+            Align2::CENTER_CENTER,
+            &glyph,
+            FontId::proportional(font_size),
+            Color32::from_black_alpha(120),
+        );
+    }
     p.text(
         c + Vec2::new(0.0, 0.5),
         Align2::CENTER_CENTER,
         glyph,
         FontId::proportional(font_size),
         if unlocked {
-            Color32::from_rgb(14, 17, 22)
+            Color32::from_rgb(250, 252, 255)
         } else {
             t::muted().gamma_multiply(0.6)
         },

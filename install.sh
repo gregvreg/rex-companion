@@ -32,13 +32,21 @@ else
   echo "No bundled .xlsx found in $ROOT/data; you can pick any .xlsx file in Settings -> Workbook."
 fi
 
+ICON_DIR="$HOME/.local/share/icons/hicolor/256x256/apps"
+ICON_NAME="applications-games"
+if [[ -f "$ROOT/assets/icon.png" ]]; then
+  mkdir -p "$ICON_DIR"
+  install -m644 "$ROOT/assets/icon.png" "$ICON_DIR/rex-companion.png"
+  ICON_NAME="rex-companion"
+fi
+
 cat > "$APP_DIR/rex-companion.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=REx: Reincarnated Companion
 Comment=Desktop companion for exploring, collecting, and tracking REx: Reincarnated blocks
 Exec=$BIN_DIR/rex-companion
-Icon=applications-games
+Icon=$ICON_NAME
 Terminal=false
 Categories=Game;Utility;
 EOF

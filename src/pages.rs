@@ -335,7 +335,7 @@ impl App {
             } else if !earned_layers.is_empty() {
                 "Collector"
             } else {
-                "Mine"
+                "Miner"
             };
 
             let mut close_modal = false;
@@ -388,13 +388,6 @@ impl App {
                             );
                             ui.painter()
                                 .rect_filled(bot_rect, CornerRadius::ZERO, ptheme.banner_bottom);
-                            ui.painter().text(
-                                egui::pos2(brect.right() - 14.0, brect.center().y),
-                                Align2::RIGHT_CENTER,
-                                format!("Theme · {}", ptheme.label),
-                                FontId::proportional(11.0),
-                                Color32::WHITE.gamma_multiply(0.65),
-                            );
 
                             Frame::new()
                                 .inner_margin(Margin::symmetric(18, 14))
@@ -436,7 +429,7 @@ impl App {
                                             let pct = (ratio(done, total) * 100.0).round() as usize;
                                             ui.label(
                                                 RichText::new(format!(
-                                                    "{done}/{total} blocs ({pct}%) · {} monde(s) · {} couche(s)",
+                                                    "{done}/{total} blocks ({pct}%) · {} world(s) · {} layer(s)",
                                                     earned_worlds.len(),
                                                     earned_layers.len()
                                                 ))
@@ -447,7 +440,7 @@ impl App {
                                     });
 
                                     ui.add_space(10.0);
-                                    // Badges sur la carte
+                                    // Badges on card
                                     Frame::new()
                                         .fill(Color32::from_rgb(14, 16, 21))
                                         .stroke(Stroke::new(
@@ -508,7 +501,7 @@ impl App {
                                             }
                                         });
 
-                                    // Blocs préférés sur la carte
+                                    // Favorite blocks on card (always render ore icons even when images are disabled)
                                     if !self.save.favorite_ores.is_empty() {
                                         ui.add_space(8.0);
                                         Frame::new()
@@ -550,7 +543,7 @@ impl App {
                                                             .inner_margin(Margin::symmetric(8, 5))
                                                             .show(ui, |ui| {
                                                                 ui.horizontal(|ui| {
-                                                                    t::ore_icon(
+                                                                    t::ore_icon_force(
                                                                         ui,
                                                                         &self.icons,
                                                                         ore_name,
@@ -603,7 +596,7 @@ impl App {
                         }
                         if ui.button("Copy as Text").clicked() {
                             let favs = if self.save.favorite_ores.is_empty() {
-                                "Aucun".to_owned()
+                                "None".to_owned()
                             } else {
                                 self.save.favorite_ores.join(", ")
                             };
@@ -667,7 +660,7 @@ impl App {
             self.image_frames.clear();
             self.image_texture = None;
             self.image_frame = 0;
-            self.image_status = "Chargement de l’image du wiki…".into();
+            self.image_status = "Loading wiki image…".into();
             self.wiki_url_input = source.clone();
             self.custom_image_input = image_source.clone();
             self.wiki_url_error.clear();
@@ -1675,67 +1668,232 @@ impl App {
                             .contains(&query))
             })
             .collect();
-        let (cols, col_w) = grid(ui.available_width(), 290.0, 8.0);
-        let rows = entries.len().div_ceil(cols);
         let mut toggles = Vec::new();
-        ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
-        ScrollArea::vertical()
-            .id_salt("comp-list")
-            .auto_shrink([false, false])
-            .show_rows(ui, 54.0, rows, |ui, range| {
-                for r in range {
-                    ui.horizontal(|ui| {
-                        for c in 0..cols {
-                            let Some(entry) = entries.get(r * cols + c) else {
-                                break;
-                            };
-                            let checked = self.save.completed.contains(&entry.key);
-                            let has_ion = self.save.completed_ionized.contains(&entry.key);
-                            let has_spec = self.save.completed_spectral.contains(&entry.key);
-                            let variant_tag = match (has_ion, has_spec) {
-                                (true, true) => "⚡🌌 · ",
-                                (true, false) => "⚡ · ",
-                                (false, true) => "🌌 · ",
-                                (false, false) => "",
-                            };
-                            let obtained_str = if checked {
-                                self.save
-                                    .completed_at
-                                    .get(&entry.key)
-                                    .filter(|ts| !ts.is_empty())
-                                    .map(|ts| format!("Obtenu le {}", format_obtained_timestamp(ts)))
-                            } else {
-                                None
-                            };
-                            ui.allocate_ui(egui::vec2(col_w, 54.0), |ui| {
-                                let sub = if let Some(ref ts) = obtained_str {
-                                    format!("{variant_tag}{} · {ts}", entry.world)
-                                } else {
-                                    format!(
-                                        "{variant_tag}{} · {}",
-                                        entry.world,
-                                        entry.layers.join(" · ")
-                                    )
-                                };
-                                let resp = Row {
-                                    name: &entry.name,
-                                    subtitle: &sub,
-                                    right_top: "",
-                                    right_bottom: "",
-                                    right_bottom_color: t::muted(),
-                                    selected: checked,
-                                    height: 54.0,
-                                }
-                                .show(ui, &self.icons);
-                                paint_check(ui, resp.rect, checked);
-                                if resp.clicked() {
-                                    toggles.push((entry.key.clone(), checked));
-                                }
-                            });
+        if self.world != "All" {
+            // World selected: render one vertical column per layer (e.g. Moon Stone, Moon Mantle, Moon Core, Rocc, Cave Exclusive), rarest at top.
+            let world_layers: Vec<String> = layers(&self.data, &self.world)
+                .into_iter()
+                .map(|(_, l)| l)
+                .collect();
+            let col_w = 278.0_f32;
+            ScrollArea::horizontal()
+                .id_salt("comp-layer-cols-h")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        for layer_name in &world_layers {
+                            let col_entries: Vec<&CompletionEntry> = entries
+                                .iter()
+                                .filter(|e| e.badge_layers.contains(layer_name))
+                                .collect();
+                            let (ldone, ltot) = progress(
+                                &self.data.ores,
+                                &self.save.completed,
+                                Some(&self.world),
+                                Some(layer_name),
+                            );
+                            t::card()
+                                .inner_margin(Margin::same(10))
+                                .show(ui, |ui| {
+                                    ui.set_width(col_w);
+                                    ui.horizontal(|ui| {
+                                        let (br, _) = ui.allocate_exact_size(
+                                            Vec2::splat(22.0),
+                                            Sense::hover(),
+                                        );
+                                        badges::paint_layer_badge(
+                                            ui,
+                                            br,
+                                            &self.world,
+                                            layer_name,
+                                            ltot > 0 && ldone == ltot,
+                                        );
+                                        ui.label(
+                                            RichText::new(layer_name)
+                                                .size(13.5)
+                                                .strong()
+                                                .color(t::text()),
+                                        );
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                ui.label(
+                                                    RichText::new(format!("{ldone}/{ltot}"))
+                                                        .size(11.5)
+                                                        .color(if ltot > 0 && ldone == ltot {
+                                                            t::success()
+                                                        } else {
+                                                            t::muted()
+                                                        }),
+                                                );
+                                            },
+                                        );
+                                    });
+                                    ui.add_space(4.0);
+                                    t::progress_bar(
+                                        ui,
+                                        ratio(ldone, ltot),
+                                        if ltot > 0 && ldone == ltot {
+                                            t::success()
+                                        } else {
+                                            t::accent()
+                                        },
+                                    );
+                                    ui.add_space(8.0);
+                                    if col_entries.is_empty() {
+                                        ui.label(
+                                            RichText::new("All obtained / filtered out")
+                                                .size(11.5)
+                                                .color(t::faint()),
+                                        );
+                                    } else {
+                                        ScrollArea::vertical()
+                                            .id_salt(("comp-col", &self.world, layer_name))
+                                            .auto_shrink([false, true])
+                                            .show(ui, |ui| {
+                                                ui.spacing_mut().item_spacing.y = 4.0;
+                                                for entry in col_entries {
+                                                    let checked =
+                                                        self.save.completed.contains(&entry.key);
+                                                    let has_ion = self
+                                                        .save
+                                                        .completed_ionized
+                                                        .contains(&entry.key);
+                                                    let has_spec = self
+                                                        .save
+                                                        .completed_spectral
+                                                        .contains(&entry.key);
+                                                    let variant_tag = match (has_ion, has_spec) {
+                                                        (true, true) => "⚡🌌 · ",
+                                                        (true, false) => "⚡ · ",
+                                                        (false, true) => "🌌 · ",
+                                                        (false, false) => "",
+                                                    };
+                                                    let obtained_str = if checked {
+                                                        self.save
+                                                            .completed_at
+                                                            .get(&entry.key)
+                                                            .filter(|ts| !ts.is_empty())
+                                                            .map(|ts| {
+                                                                format!(
+                                                                    "Obtained on {}",
+                                                                    format_obtained_timestamp(ts)
+                                                                )
+                                                            })
+                                                    } else {
+                                                        None
+                                                    };
+                                                    let sub = if let Some(ref ts) = obtained_str {
+                                                        if layer_name == "Cave Exclusive" {
+                                                            format!(
+                                                                "{variant_tag}{} · {ts}",
+                                                                entry.layers.join(", ")
+                                                            )
+                                                        } else {
+                                                            format!("{variant_tag}{ts}")
+                                                        }
+                                                    } else if layer_name == "Cave Exclusive" {
+                                                        format!(
+                                                            "{variant_tag}{} · {}",
+                                                            entry.layers.join(", "),
+                                                            Self::rarity(entry.rarity)
+                                                        )
+                                                    } else {
+                                                        format!(
+                                                            "{variant_tag}{}",
+                                                            Self::rarity(entry.rarity)
+                                                        )
+                                                    };
+                                                    let resp = Row {
+                                                        name: &entry.name,
+                                                        subtitle: &sub,
+                                                        right_top: "",
+                                                        right_bottom: "",
+                                                        right_bottom_color: t::muted(),
+                                                        selected: checked,
+                                                        height: 50.0,
+                                                    }
+                                                    .show(ui, &self.icons);
+                                                    paint_check(ui, resp.rect, checked);
+                                                    if resp.clicked() {
+                                                        toggles
+                                                            .push((entry.key.clone(), checked));
+                                                    }
+                                                }
+                                            });
+                                    }
+                                });
                         }
                     });
-                }
-            });
+                });
+        } else {
+            let (cols, col_w) = grid(ui.available_width(), 290.0, 8.0);
+            let rows = entries.len().div_ceil(cols);
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+            ScrollArea::vertical()
+                .id_salt("comp-list")
+                .auto_shrink([false, false])
+                .show_rows(ui, 54.0, rows, |ui, range| {
+                    for r in range {
+                        ui.horizontal(|ui| {
+                            for c in 0..cols {
+                                let Some(entry) = entries.get(r * cols + c) else {
+                                    break;
+                                };
+                                let checked = self.save.completed.contains(&entry.key);
+                                let has_ion = self.save.completed_ionized.contains(&entry.key);
+                                let has_spec = self.save.completed_spectral.contains(&entry.key);
+                                let variant_tag = match (has_ion, has_spec) {
+                                    (true, true) => "⚡🌌 · ",
+                                    (true, false) => "⚡ · ",
+                                    (false, true) => "🌌 · ",
+                                    (false, false) => "",
+                                };
+                                let obtained_str = if checked {
+                                    self.save
+                                        .completed_at
+                                        .get(&entry.key)
+                                        .filter(|ts| !ts.is_empty())
+                                        .map(|ts| {
+                                            format!(
+                                                "Obtained on {}",
+                                                format_obtained_timestamp(ts)
+                                            )
+                                        })
+                                } else {
+                                    None
+                                };
+                                ui.allocate_ui(egui::vec2(col_w, 54.0), |ui| {
+                                    let sub = if let Some(ref ts) = obtained_str {
+                                        format!("{variant_tag}{} · {ts}", entry.world)
+                                    } else {
+                                        format!(
+                                            "{variant_tag}{} · {}",
+                                            entry.world,
+                                            entry.layers.join(" · ")
+                                        )
+                                    };
+                                    let resp = Row {
+                                        name: &entry.name,
+                                        subtitle: &sub,
+                                        right_top: "",
+                                        right_bottom: "",
+                                        right_bottom_color: t::muted(),
+                                        selected: checked,
+                                        height: 54.0,
+                                    }
+                                    .show(ui, &self.icons);
+                                    paint_check(ui, resp.rect, checked);
+                                    if resp.clicked() {
+                                        toggles.push((entry.key.clone(), checked));
+                                    }
+                                });
+                            }
+                        });
+                    }
+                });
+        }
         if !toggles.is_empty() {
             for (key, checked) in toggles {
                 if checked {
@@ -1877,22 +2035,19 @@ impl App {
             return;
         }
 
-        let (card_cols, card_w) = grid(ui.available_width(), 380.0, 12.0);
+        // Vertical single-column feed like Discord
+        let card_w = ui.available_width().min(660.0);
         ScrollArea::vertical()
             .id_salt("tracker-cards")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(12.0, 10.0);
-                for chunk in filtered.chunks(card_cols) {
-                    ui.horizontal_top(|ui| {
-                        for drop in chunk {
-                            let tier = ore_tiers
-                                .get(&drop.ore_key)
-                                .map(String::as_str)
-                                .unwrap_or("");
-                            self.paint_discord_drop_card(ui, drop, tier, card_w);
-                        }
-                    });
+                ui.spacing_mut().item_spacing.y = 10.0;
+                for (idx, drop) in filtered.iter().enumerate() {
+                    let tier = ore_tiers
+                        .get(&drop.ore_key)
+                        .map(String::as_str)
+                        .unwrap_or("");
+                    self.paint_discord_drop_card(ui, idx, drop, tier, card_w);
                 }
             });
     }
@@ -1900,6 +2055,7 @@ impl App {
     fn paint_discord_drop_card(
         &self,
         ui: &mut Ui,
+        idx: usize,
         drop: &discord::DiscordDrop,
         tier: &str,
         width: f32,
@@ -1938,125 +2094,135 @@ impl App {
                 bottom: 12,
             })
             .show(ui, |ui| {
-                ui.set_width((width - 32.0).max(200.0));
-                // Header: icon + title + variant + tier + timestamp
-                ui.horizontal(|ui| {
-                    t::ore_icon(ui, &self.icons, &drop.ore_name, 34.0);
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.horizontal_wrapped(|ui| {
-                            let prefix = match drop.variant {
-                                discord::Variant::Normal => "",
-                                discord::Variant::Ionized => "Ionized ",
-                                discord::Variant::Spectral => "Spectral ",
-                            };
-                            let full_title = format!("{prefix}{}", drop.ore_name);
-                            if let Some((c1, c2)) = t::tier_gradient(tier) {
-                                ui.label(t::gradient_layout_job(
-                                    &full_title,
-                                    FontId::proportional(15.5),
-                                    c1,
-                                    c2,
-                                ));
-                            } else {
-                                ui.label(
-                                    RichText::new(full_title)
-                                        .size(15.5)
-                                        .strong()
-                                        .color(t::text()),
-                                );
-                            }
-                            if !tier.is_empty() {
-                                t::tier_badge(ui, tier, tier_color(tier));
-                            }
-                            if drop.variant != discord::Variant::Normal {
-                                let vcolor = if drop.variant == discord::Variant::Ionized {
-                                    Color32::from_rgb(245, 200, 65)
-                                } else {
-                                    Color32::from_rgb(175, 130, 255)
-                                };
-                                Frame::new()
-                                    .fill(vcolor.gamma_multiply(0.14))
-                                    .stroke(Stroke::new(1.0f32, vcolor.gamma_multiply(0.45)))
-                                    .corner_radius(CornerRadius::same(5))
-                                    .inner_margin(Margin::symmetric(6, 1))
-                                    .show(ui, |ui| {
-                                        ui.label(
-                                            RichText::new(drop.variant.badge())
-                                                .size(11.0)
-                                                .strong()
-                                                .color(vcolor),
-                                        );
-                                    });
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(&drop.world).size(12.5).color(t::muted()));
-                            if !drop.timestamp.is_empty() {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "·  Obtenu le {}",
-                                        format_obtained_timestamp(&drop.timestamp)
-                                    ))
-                                    .size(11.5)
-                                    .color(t::faint()),
-                                );
-                            }
-                        });
-                    });
-                });
-
-                ui.add_space(10.0);
-
-                // Discord-like 3-column fields: Rarity | Blocks Mined | Event
-                let col_w = ((width - 48.0) / 3.0).max(70.0);
-                ui.horizontal_top(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_min_width(col_w);
-                        ui.label(RichText::new("Rarity").size(11.5).strong().color(t::muted()));
-                        ui.label(
-                            RichText::new(&drop.rarity_text)
-                                .size(13.0)
-                                .monospace()
-                                .color(t::text()),
-                        );
-                    });
-                    if let Some(bm) = drop.blocks_mined {
+                ui.set_width((width - 32.0).max(260.0));
+                ui.vertical(|ui| {
+                    // Header: icon + title + variant + tier + timestamp
+                    ui.horizontal(|ui| {
+                        t::ore_icon(ui, &self.icons, &drop.ore_name, 34.0);
                         ui.vertical(|ui| {
-                            ui.set_min_width(col_w);
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.horizontal_wrapped(|ui| {
+                                let prefix = match drop.variant {
+                                    discord::Variant::Normal => "",
+                                    discord::Variant::Ionized => "Ionized ",
+                                    discord::Variant::Spectral => "Spectral ",
+                                };
+                                let full_title = format!("{prefix}{}", drop.ore_name);
+                                if let Some((c1, c2)) = t::tier_gradient(tier) {
+                                    ui.label(t::gradient_layout_job(
+                                        &full_title,
+                                        FontId::proportional(15.5),
+                                        c1,
+                                        c2,
+                                    ));
+                                } else {
+                                    ui.label(
+                                        RichText::new(full_title)
+                                            .size(15.5)
+                                            .strong()
+                                            .color(t::text()),
+                                    );
+                                }
+                                if !tier.is_empty() {
+                                    t::tier_badge(ui, tier, tier_color(tier));
+                                }
+                                if drop.variant != discord::Variant::Normal {
+                                    let vcolor = if drop.variant == discord::Variant::Ionized {
+                                        Color32::from_rgb(245, 200, 65)
+                                    } else {
+                                        Color32::from_rgb(175, 130, 255)
+                                    };
+                                    Frame::new()
+                                        .fill(vcolor.gamma_multiply(0.14))
+                                        .stroke(Stroke::new(1.0f32, vcolor.gamma_multiply(0.45)))
+                                        .corner_radius(CornerRadius::same(5))
+                                        .inner_margin(Margin::symmetric(6, 2))
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new(drop.variant.badge())
+                                                    .size(11.0)
+                                                    .strong()
+                                                    .color(vcolor),
+                                            );
+                                        });
+                                }
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new(&drop.world).size(12.5).color(t::muted()));
+                                if !drop.timestamp.is_empty() {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "·  Obtained on {}",
+                                            format_obtained_timestamp(&drop.timestamp)
+                                        ))
+                                        .size(11.5)
+                                        .color(t::faint()),
+                                    );
+                                }
+                            });
+                        });
+                    });
+
+                    ui.add_space(10.0);
+
+                    // Clean 3-column grid for Rarity | Blocks Mined | Event
+                    egui::Grid::new(("drop-fields", idx))
+                        .num_columns(3)
+                        .spacing([28.0, 2.0])
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("Rarity").size(11.5).strong().color(t::muted()));
+                            if drop.blocks_mined.is_some() {
+                                ui.label(
+                                    RichText::new("Blocks Mined")
+                                        .size(11.5)
+                                        .strong()
+                                        .color(t::muted()),
+                                );
+                            }
+                            if !drop.event.is_empty() {
+                                ui.label(
+                                    RichText::new("Event").size(11.5).strong().color(t::muted()),
+                                );
+                            }
+                            ui.end_row();
+
                             ui.label(
-                                RichText::new("Blocks Mined")
-                                    .size(11.5)
-                                    .strong()
-                                    .color(t::muted()),
-                            );
-                            ui.label(
-                                RichText::new(format_u64_grouped(bm))
+                                RichText::new(&drop.rarity_text)
                                     .size(13.0)
                                     .monospace()
                                     .color(t::text()),
                             );
+                            if let Some(bm) = drop.blocks_mined {
+                                ui.label(
+                                    RichText::new(format_u64_grouped(bm))
+                                        .size(13.0)
+                                        .monospace()
+                                        .color(t::text()),
+                                );
+                            }
+                            if !drop.event.is_empty() {
+                                ui.label(RichText::new(&drop.event).size(13.0).color(t::text()));
+                            }
+                            ui.end_row();
                         });
-                    }
-                    if !drop.event.is_empty() {
-                        ui.vertical(|ui| {
-                            ui.set_min_width(col_w);
-                            ui.label(RichText::new("Event").size(11.5).strong().color(t::muted()));
-                            ui.label(RichText::new(&drop.event).size(13.0).color(t::text()));
-                        });
+
+                    // Loadout clearly separated below
+                    if !drop.loadout.is_empty() {
+                        ui.add_space(10.0);
+                        ui.label(
+                            RichText::new("Loadout")
+                                .size(11.5)
+                                .strong()
+                                .color(t::muted()),
+                        );
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new(&drop.loadout)
+                                .size(12.5)
+                                .color(t::text().gamma_multiply(0.9)),
+                        );
                     }
                 });
-
-                // Loadout footer (like Discord embed)
-                if !drop.loadout.is_empty() {
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("Loadout").size(11.5).strong().color(t::muted()));
-                    ui.label(
-                        RichText::new(&drop.loadout)
-                            .size(12.0)
-                            .color(t::text().gamma_multiply(0.88)),
-                    );
-                }
             });
 
         // Paint left Discord embed accent stripe
@@ -2923,6 +3089,63 @@ impl App {
                             }
                         }
                     });
+                });
+                ui.add_space(10.0);
+                t::card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    t::section(ui, "Font");
+                    ui.label(
+                        RichText::new("Customize the interface font or load any .ttf / .otf file.")
+                            .size(12.5)
+                            .color(t::muted()),
+                    );
+                    ui.add_space(8.0);
+                    let current_font = if self.save.app_font.is_empty() {
+                        "default".to_owned()
+                    } else {
+                        self.save.app_font.clone()
+                    };
+                    let presets = t::available_system_fonts();
+                    ui.horizontal_wrapped(|ui| {
+                        for (spec, label) in &presets {
+                            let active = current_font == *spec;
+                            let btn = egui::Button::new(
+                                RichText::new(label).size(13.0).color(if active {
+                                    Color32::from_rgb(16, 18, 22)
+                                } else {
+                                    t::text()
+                                }),
+                            )
+                            .fill(if active { t::accent() } else { t::raised() })
+                            .corner_radius(CornerRadius::same(7));
+                            if ui.add(btn).clicked() && !active {
+                                self.save.app_font = spec.clone();
+                                t::apply_font(&ctx, spec);
+                                self.persist();
+                            }
+                        }
+                        if ui
+                            .add_enabled(
+                                !self.picker_open,
+                                egui::Button::new("Choose .ttf / .otf…"),
+                            )
+                            .clicked()
+                        {
+                            self.open_font_picker(&ctx);
+                        }
+                    });
+                    if current_font != "default"
+                        && current_font != "monospace"
+                        && !presets.iter().any(|(s, _)| *s == current_font)
+                    {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(format!("Custom font: {current_font}"))
+                                .size(11.5)
+                                .monospace()
+                                .color(t::muted()),
+                        );
+                    }
                 });
                 ui.add_space(10.0);
                 t::card().show(ui, |ui| {

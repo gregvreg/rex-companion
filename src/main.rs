@@ -22,11 +22,15 @@ use std::{
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
+const DATA_CACHE_VERSION: u32 = 2;
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
 struct Ore {
     name: String,
     world: String,
     layer: String,
+    cave: String,
     rarity: f64,
     ionized: Option<f64>,
     spectral: Option<f64>,
@@ -45,7 +49,9 @@ struct Event {
     effects: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
 struct GameData {
+    cache_version: u32,
     ores: Vec<Ore>,
     events: Vec<Event>,
     tiers: Vec<String>,
@@ -57,6 +63,9 @@ struct CompletionEntry {
     name: String,
     world: String,
     layers: Vec<String>,
+    badge_layers: Vec<String>,
+    rarity: f64,
+    tier: String,
 }
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -81,6 +90,7 @@ struct Save {
     profile_avatar: String,
     profile_theme: String,
     app_theme: String,
+    app_font: String,
     image_mode: String,
     favorite_ores: Vec<String>,
     discord_bot_token: String,
@@ -112,6 +122,7 @@ enum PickerKind {
     Workbook,
     ExportSave,
     ImportSave,
+    Font,
 }
 struct App {
     data: GameData,
@@ -832,9 +843,22 @@ fn base_rarity(value: &str) -> Option<f64> {
     token.replace(',', "").parse().ok()
 }
 
+fn format_cave_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.to_lowercase().ends_with("cave") {
+        trimmed.to_owned()
+    } else {
+        format!("{trimmed} Cave")
+    }
+}
+
 fn parse(path: &Path) -> Result<GameData, String> {
     let mut wb = open_workbook_auto(path).map_err(|e| e.to_string())?;
     let mut out = GameData {
+        cache_version: DATA_CACHE_VERSION,
         source: path.display().to_string(),
         ..Default::default()
     };
@@ -861,6 +885,7 @@ fn parse(path: &Path) -> Result<GameData, String> {
             let spec_col = find(&["spectral", "spectral rarity"]);
             let spawn_col = find(&["spawn message", "spawn"]);
             let mut canonical = GameData {
+                cache_version: DATA_CACHE_VERSION,
                 source: path.display().to_string(),
                 ..Default::default()
             };
@@ -874,17 +899,22 @@ fn parse(path: &Path) -> Result<GameData, String> {
                 if name.is_empty() || world.is_empty() {
                     continue;
                 }
-                let cave = cave_col.map(|i| cell(data_row, i)).unwrap_or_default();
-                let location = match (layer.is_empty(), cave.is_empty()) {
-                    (true, true) => String::new(),
-                    (false, true) => layer,
-                    (true, false) => cave,
-                    (false, false) => format!("{layer} · {cave}"),
+                let raw_cave = cave_col.map(|i| cell(data_row, i)).unwrap_or_default();
+                let cave = format_cave_name(&raw_cave);
+                let location = if !cave.is_empty() {
+                    if layer.is_empty() || layer.eq_ignore_ascii_case("all") {
+                        cave.clone()
+                    } else {
+                        format!("{layer} · {cave}")
+                    }
+                } else {
+                    layer
                 };
                 canonical.ores.push(Ore {
                     name,
                     world,
                     layer: location,
+                    cave,
                     rarity,
                     ionized: ion_col.and_then(|i| data_row.get(i)).and_then(number),
                     spectral: spec_col.and_then(|i| data_row.get(i)).and_then(number),
@@ -948,6 +978,11 @@ fn parse(path: &Path) -> Result<GameData, String> {
                         name,
                         world: world.clone(),
                         layer: layer.clone(),
+                        cave: if layer.to_lowercase().contains("cave") {
+                            layer.clone()
+                        } else {
+                            String::new()
+                        },
                         rarity: base,
                         ionized: ion,
                         spectral: spec,
@@ -1005,6 +1040,7 @@ fn parse(path: &Path) -> Result<GameData, String> {
                         name,
                         world: world.clone(),
                         layer: l,
+                        cave: String::new(),
                         rarity: base,
                         ionized: row.get(s + 3).and_then(number),
                         spectral: row.get(s + 4).and_then(number),
@@ -1063,6 +1099,7 @@ fn parse(path: &Path) -> Result<GameData, String> {
                     name: event.name.clone(),
                     world: event.world.clone(),
                     layer: "Event".into(),
+                    cave: String::new(),
                     rarity,
                     ionized: None,
                     spectral: None,
@@ -1195,6 +1232,9 @@ impl App {
         theme::set_app_theme(&save.app_theme);
         theme::set_images_enabled(save.image_mode != "none");
         theme::apply(ctx);
+        if !save.app_font.is_empty() && save.app_font != "default" {
+            theme::apply_font(ctx, &save.app_font);
+        }
         let mut data = GameData::default();
         if let Some(p) = discover(&save) {
             if let Ok(m) = fs::metadata(&p) {
@@ -1212,7 +1252,7 @@ impl App {
                         .ok()
                         .and_then(|b| serde_json::from_slice(&b).ok())
                         .unwrap_or_default();
-                    if data.ores.is_empty() {
+                    if data.ores.is_empty() || data.cache_version != DATA_CACHE_VERSION {
                         if let Ok(d) = parse(&p) {
                             data = d;
                             if let Ok(b) = serde_json::to_vec(&data) {
@@ -1704,6 +1744,11 @@ impl App {
                     PickerKind::ImportSave => {
                         self.import_save_from(ctx, Path::new(&path));
                     }
+                    PickerKind::Font => {
+                        self.save.app_font = path;
+                        theme::apply_font(ctx, &self.save.app_font);
+                        self.persist();
+                    }
                 }
             }
         }
@@ -1729,7 +1774,9 @@ impl App {
                 Ok(loaded) => {
                     self.save = loaded;
                     theme::set_app_theme(&self.save.app_theme);
+                    theme::set_images_enabled(self.save.image_mode != "none");
                     theme::apply(ctx);
+                    theme::apply_font(ctx, &self.save.app_font);
                     self.profile_name_input = if self.save.profile_name.is_empty() {
                         "Explorer".to_owned()
                     } else {
@@ -1800,6 +1847,17 @@ impl App {
             "Import REx Companion save",
             "JSON Files | *.json",
             "*.json|JSON Files",
+            false,
+            None,
+        );
+    }
+    fn open_font_picker(&mut self, ctx: &egui::Context) {
+        self.open_file_picker(
+            ctx,
+            PickerKind::Font,
+            "Choose a font file (.ttf / .otf)",
+            "Font Files | *.ttf *.otf",
+            "*.ttf *.otf|Font Files",
             false,
             None,
         );
@@ -2000,15 +2058,59 @@ fn completion_key(world: &str, name: &str) -> String {
         name.trim().to_lowercase()
     )
 }
+fn badge_layer(ore: &Ore) -> &str {
+    if !ore.cave.is_empty()
+        || ore.layer.to_lowercase().ends_with(" cave")
+        || ore.layer.starts_with("All · ")
+    {
+        "Cave Exclusive"
+    } else {
+        ore.layer.as_str()
+    }
+}
+fn tier_rank(tier: &str) -> f64 {
+    let lower = tier.trim().to_ascii_lowercase();
+    let norm = lower
+        .trim_end_matches(" ores")
+        .trim_end_matches(" ore")
+        .trim();
+    match norm {
+        "zenith" => 140.0,
+        "imaginary" => 130.0,
+        "otherworldly" => 120.0,
+        "unfathomable" => 110.0,
+        "enigmatic" => 100.0,
+        "transcendent" => 90.0,
+        "exquisite" => 80.0,
+        "exotic" => 70.0,
+        "mythic" => 60.0,
+        "surreal" => 50.0,
+        "master" => 40.0,
+        "rare" => 30.0,
+        "uncommon" => 20.0,
+        "common" => 10.0,
+        _ => 0.0,
+    }
+}
 fn completion_entries(d: &GameData) -> Vec<CompletionEntry> {
     let mut entries: Vec<CompletionEntry> = Vec::new();
     let mut indices: HashMap<String, usize> = HashMap::new();
     for ore in &d.ores {
         let key = completion_key(&ore.world, &ore.name);
+        let bl = badge_layer(ore).to_owned();
         if let Some(i) = indices.get(&key).copied() {
             let entry = &mut entries[i];
             if !entry.layers.contains(&ore.layer) {
                 entry.layers.push(ore.layer.clone());
+            }
+            if !entry.badge_layers.contains(&bl) {
+                entry.badge_layers.push(bl);
+            }
+            if tier_rank(&ore.tier) > tier_rank(&entry.tier)
+                || (tier_rank(&ore.tier) == tier_rank(&entry.tier) && ore.rarity > entry.rarity)
+            {
+                entry.rarity = ore.rarity;
+                entry.tier = ore.tier.clone();
             }
         } else {
             indices.insert(key.clone(), entries.len());
@@ -2017,10 +2119,18 @@ fn completion_entries(d: &GameData) -> Vec<CompletionEntry> {
                 name: ore.name.clone(),
                 world: ore.world.clone(),
                 layers: vec![ore.layer.clone()],
+                badge_layers: vec![bl],
+                rarity: ore.rarity,
+                tier: ore.tier.clone(),
             });
         }
     }
-    entries.sort_by(|a, b| a.world.cmp(&b.world).then(a.name.cmp(&b.name)));
+    entries.sort_by(|a, b| {
+        tier_rank(&b.tier)
+            .total_cmp(&tier_rank(&a.tier))
+            .then_with(|| b.rarity.total_cmp(&a.rarity))
+            .then_with(|| a.name.cmp(&b.name))
+    });
     entries
 }
 fn progress(
@@ -2032,21 +2142,49 @@ fn progress(
     let keys: HashSet<String> = ores
         .iter()
         .filter(|ore| {
-            world.map_or(true, |w| ore.world == w) && layer.map_or(true, |l| ore.layer == l)
+            world.map_or(true, |w| ore.world == w)
+                && layer.map_or(true, |l| badge_layer(ore) == l)
         })
         .map(|ore| completion_key(&ore.world, &ore.name))
         .collect();
     let done = keys.iter().filter(|key| completed.contains(*key)).count();
     (done, keys.len())
 }
+fn layer_sort_key(layer: &str) -> (u8, String) {
+    if layer == "Cave Exclusive" {
+        return (2, layer.to_owned());
+    }
+    let lower = layer.to_lowercase();
+    let depth = if lower.contains("stone") && !lower.contains("core") {
+        0
+    } else if lower.contains("mantle") {
+        1
+    } else if lower.contains("outer core") {
+        2
+    } else if lower.contains("core") {
+        3
+    } else if lower == "rocc" {
+        4
+    } else {
+        5
+    };
+    if depth < 5 {
+        (0, format!("{depth:02}_{lower}"))
+    } else {
+        (1, lower)
+    }
+}
 fn layers(d: &GameData, world: &str) -> Vec<(String, String)> {
     let mut values: Vec<(String, String)> = d
         .ores
         .iter()
         .filter(|ore| world == "All" || ore.world == world)
-        .map(|ore| (ore.world.clone(), ore.layer.clone()))
+        .map(|ore| (ore.world.clone(), badge_layer(ore).to_owned()))
         .collect();
-    values.sort();
+    values.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| layer_sort_key(&a.1).cmp(&layer_sort_key(&b.1)))
+    });
     values.dedup();
     values
 }
@@ -2066,28 +2204,18 @@ fn tier_names(d: &GameData) -> Vec<String> {
         .collect();
     tiers.sort();
     tiers.dedup();
+    tiers.sort_by(|a, b| tier_rank(b).total_cmp(&tier_rank(a)).then_with(|| a.cmp(b)));
     tiers
 }
 fn rarity_tier_centers(d: &GameData) -> HashMap<String, f64> {
-    let mut values: HashMap<String, Vec<f64>> = HashMap::new();
+    let mut out: HashMap<String, f64> = HashMap::new();
     for ore in &d.ores {
         if !ore.tier.is_empty() {
-            values.entry(ore.tier.clone()).or_default().push(ore.rarity);
+            out.entry(ore.tier.clone())
+                .or_insert_with(|| tier_rank(&ore.tier));
         }
     }
-    values
-        .into_iter()
-        .map(|(tier, mut rarities)| {
-            rarities.sort_by(f64::total_cmp);
-            let middle = rarities.len() / 2;
-            let center = if rarities.len() % 2 == 0 {
-                (rarities[middle - 1] + rarities[middle]) / 2.0
-            } else {
-                rarities[middle]
-            };
-            (tier, center)
-        })
-        .collect()
+    out
 }
 fn displayed_tier(ore: &Ore) -> &str {
     &ore.tier
@@ -2213,10 +2341,14 @@ fn main() {
         }
         return;
     }
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([1180., 760.])
+        .with_min_inner_size([900., 600.]);
+    if let Some(icon) = load_app_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1180., 760.])
-            .with_min_inner_size([900., 600.]),
+        viewport,
         ..Default::default()
     };
     let _ = eframe::run_native(
@@ -2227,4 +2359,15 @@ fn main() {
             Ok(Box::new(App::new(&cc.egui_ctx)))
         }),
     );
+}
+
+fn load_app_icon() -> Option<egui::IconData> {
+    const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
+    let img = image::load_from_memory(ICON_PNG).ok()?.into_rgba8();
+    let (width, height) = img.dimensions();
+    Some(egui::IconData {
+        rgba: img.into_raw(),
+        width,
+        height,
+    })
 }

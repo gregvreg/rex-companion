@@ -38,7 +38,7 @@ pub struct Palette {
     pub gold: Color32,
 }
 
-pub const APP_THEMES: [Palette; 6] = [
+pub const APP_THEMES: [Palette; 11] = [
     Palette {
         id: "sombre",
         label: "Dark",
@@ -135,6 +135,101 @@ pub const APP_THEMES: [Palette; 6] = [
         gold: Color32::from_rgb(234, 198, 118),
     },
     Palette {
+        id: "crimson",
+        label: "Crimson",
+        light: false,
+        bg: Color32::from_rgb(22, 14, 16),
+        sidebar: Color32::from_rgb(16, 10, 12),
+        card: Color32::from_rgb(31, 20, 23),
+        raised: Color32::from_rgb(41, 27, 31),
+        hover: Color32::from_rgb(52, 34, 39),
+        sunken: Color32::from_rgb(14, 9, 10),
+        border: Color32::from_rgb(66, 40, 46),
+        text: Color32::from_rgb(240, 228, 230),
+        muted: Color32::from_rgb(176, 148, 154),
+        faint: Color32::from_rgb(118, 94, 100),
+        accent: Color32::from_rgb(244, 98, 118),
+        success: Color32::from_rgb(124, 210, 152),
+        danger: Color32::from_rgb(255, 92, 92),
+        gold: Color32::from_rgb(245, 196, 98),
+    },
+    Palette {
+        id: "sakura",
+        label: "Sakura",
+        light: false,
+        bg: Color32::from_rgb(25, 19, 24),
+        sidebar: Color32::from_rgb(19, 14, 19),
+        card: Color32::from_rgb(34, 26, 33),
+        raised: Color32::from_rgb(44, 34, 43),
+        hover: Color32::from_rgb(54, 42, 53),
+        sunken: Color32::from_rgb(16, 12, 16),
+        border: Color32::from_rgb(68, 52, 66),
+        text: Color32::from_rgb(245, 234, 242),
+        muted: Color32::from_rgb(186, 158, 178),
+        faint: Color32::from_rgb(124, 100, 118),
+        accent: Color32::from_rgb(255, 150, 200),
+        success: Color32::from_rgb(138, 220, 174),
+        danger: Color32::from_rgb(244, 112, 134),
+        gold: Color32::from_rgb(255, 214, 138),
+    },
+    Palette {
+        id: "nord",
+        label: "Nord",
+        light: false,
+        bg: Color32::from_rgb(46, 52, 64),
+        sidebar: Color32::from_rgb(36, 41, 51),
+        card: Color32::from_rgb(59, 66, 82),
+        raised: Color32::from_rgb(67, 76, 94),
+        hover: Color32::from_rgb(76, 86, 106),
+        sunken: Color32::from_rgb(32, 37, 46),
+        border: Color32::from_rgb(76, 86, 106),
+        text: Color32::from_rgb(236, 239, 244),
+        muted: Color32::from_rgb(180, 190, 208),
+        faint: Color32::from_rgb(130, 142, 164),
+        accent: Color32::from_rgb(136, 192, 208),
+        success: Color32::from_rgb(163, 190, 140),
+        danger: Color32::from_rgb(191, 97, 106),
+        gold: Color32::from_rgb(235, 203, 139),
+    },
+    Palette {
+        id: "cyberpunk",
+        label: "Cyberpunk",
+        light: false,
+        bg: Color32::from_rgb(12, 11, 22),
+        sidebar: Color32::from_rgb(8, 7, 16),
+        card: Color32::from_rgb(19, 17, 34),
+        raised: Color32::from_rgb(27, 24, 48),
+        hover: Color32::from_rgb(36, 32, 62),
+        sunken: Color32::from_rgb(7, 6, 14),
+        border: Color32::from_rgb(56, 42, 92),
+        text: Color32::from_rgb(236, 244, 255),
+        muted: Color32::from_rgb(154, 150, 196),
+        faint: Color32::from_rgb(98, 92, 140),
+        accent: Color32::from_rgb(0, 240, 255),
+        success: Color32::from_rgb(56, 255, 128),
+        danger: Color32::from_rgb(255, 56, 136),
+        gold: Color32::from_rgb(255, 224, 48),
+    },
+    Palette {
+        id: "obsidian_gold",
+        label: "Obsidian Gold",
+        light: false,
+        bg: Color32::from_rgb(14, 14, 16),
+        sidebar: Color32::from_rgb(10, 10, 12),
+        card: Color32::from_rgb(21, 20, 22),
+        raised: Color32::from_rgb(29, 28, 30),
+        hover: Color32::from_rgb(38, 36, 38),
+        sunken: Color32::from_rgb(9, 9, 10),
+        border: Color32::from_rgb(58, 50, 34),
+        text: Color32::from_rgb(242, 236, 224),
+        muted: Color32::from_rgb(172, 160, 138),
+        faint: Color32::from_rgb(112, 102, 86),
+        accent: Color32::from_rgb(238, 192, 78),
+        success: Color32::from_rgb(126, 206, 148),
+        danger: Color32::from_rgb(235, 102, 102),
+        gold: Color32::from_rgb(255, 212, 96),
+    },
+    Palette {
         id: "clair",
         label: "Light",
         light: true,
@@ -154,6 +249,86 @@ pub const APP_THEMES: [Palette; 6] = [
         gold: Color32::from_rgb(186, 136, 24),
     },
 ];
+
+pub fn available_system_fonts() -> Vec<(String, String)> {
+    let mut out = vec![
+        ("default".to_owned(), "Default".to_owned()),
+        ("monospace".to_owned(), "Monospace".to_owned()),
+    ];
+    let candidates: &[(&str, &[&str])] = &[
+        (
+            "Inter",
+            &[
+                "/usr/share/fonts/inter/Inter-Regular.ttf",
+                "/usr/share/fonts/TTF/Inter-Regular.ttf",
+                "/usr/share/fonts/truetype/inter/Inter-Regular.ttf",
+            ],
+        ),
+        (
+            "Noto Sans",
+            &[
+                "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+                "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+            ],
+        ),
+        (
+            "Roboto",
+            &[
+                "/usr/share/fonts/TTF/Roboto-Regular.ttf",
+                "/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-Regular.ttf",
+            ],
+        ),
+        (
+            "DejaVu Sans",
+            &[
+                "/usr/share/fonts/TTF/DejaVuSans.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            ],
+        ),
+        (
+            "JetBrains Mono",
+            &[
+                "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf",
+                "/usr/share/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf",
+            ],
+        ),
+        ("Segoe UI", &["C:\\Windows\\Fonts\\segoeui.ttf"]),
+        ("Consolas", &["C:\\Windows\\Fonts\\consola.ttf"]),
+        ("Cascadia Mono", &["C:\\Windows\\Fonts\\CascadiaMono.ttf"]),
+        ("Calibri", &["C:\\Windows\\Fonts\\calibri.ttf"]),
+        ("Verdana", &["C:\\Windows\\Fonts\\verdana.ttf"]),
+    ];
+    for (label, paths) in candidates {
+        if let Some(found) = paths.iter().find(|p| std::path::Path::new(p).is_file()) {
+            out.push(((*found).to_owned(), (*label).to_owned()));
+        }
+    }
+    out
+}
+
+pub fn apply_font(ctx: &egui::Context, font_spec: &str) {
+    let mut fonts = egui::FontDefinitions::default();
+    let spec = font_spec.trim();
+    if spec == "monospace" {
+        if let Some(mono) = fonts.families.get(&FontFamily::Monospace).cloned() {
+            fonts.families.insert(FontFamily::Proportional, mono);
+        }
+    } else if !spec.is_empty() && spec != "default" {
+        if let Ok(bytes) = std::fs::read(spec) {
+            fonts.font_data.insert(
+                "custom_ui_font".to_owned(),
+                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+            );
+            fonts
+                .families
+                .entry(FontFamily::Proportional)
+                .or_default()
+                .insert(0, "custom_ui_font".to_owned());
+        }
+    }
+    ctx.set_fonts(fonts);
+}
 
 static ACTIVE_THEME: AtomicUsize = AtomicUsize::new(0);
 
@@ -439,8 +614,13 @@ pub fn danger_button(ui: &mut Ui, label: &str) -> Response {
 
 /// Dessine l'icône d'un minerai (ou une vignette neutre en attendant).
 pub fn paint_icon(ui: &Ui, icons: &Icons, name: &str, rect: Rect) {
+    paint_icon_with_force(ui, icons, name, rect, false);
+}
+
+pub fn paint_icon_with_force(ui: &Ui, icons: &Icons, name: &str, rect: Rect, force_images: bool) {
     let p = ui.painter();
-    if let Some(texture) = images_enabled().then(|| icons.get(name)).flatten() {
+    let allow = force_images || images_enabled();
+    if let Some(texture) = allow.then(|| icons.get(name)).flatten() {
         let size = texture.size_vec2();
         let scale = (rect.width() / size.x).min(rect.height() / size.y);
         let draw = Rect::from_center_size(rect.center(), size * scale);
@@ -531,19 +711,13 @@ pub fn paint_gradient_bar(ui: &Ui, rect: Rect, c1: Color32, c2: Color32, vertica
 }
 
 pub fn tier_badge(ui: &mut Ui, tier: &str, color: Color32) {
-    if let Some((c1, c2)) = tier_gradient(tier) {
+    let font = FontId::proportional(11.5);
+    let (galley, fill, border) = if let Some((c1, c2)) = tier_gradient(tier) {
         let mid = lerp_color(c1, c2, 0.5);
-        Frame::new()
-            .fill(mid.gamma_multiply(0.14))
-            .stroke(Stroke::new(1.0f32, mid.gamma_multiply(0.55)))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(Margin::symmetric(8, 2))
-            .show(ui, |ui| {
-                ui.label(gradient_layout_job(tier, FontId::proportional(11.5), c1, c2));
-            });
+        let job = gradient_layout_job(tier, font, c1, c2);
+        let galley = ui.fonts(|f| f.layout_job(job));
+        (galley, mid.gamma_multiply(0.14), mid.gamma_multiply(0.55))
     } else {
-        // For very dark solid tier colors (Unfathomable #032C79, Otherworldly #5E0E32),
-        // use the exact color as the pill fill with light text so it stays vibrant & readable.
         let lum = 0.299 * color.r() as f32 + 0.587 * color.g() as f32 + 0.114 * color.b() as f32;
         let (fill, fg, border) = if lum < 65.0 {
             (
@@ -558,20 +732,32 @@ pub fn tier_badge(ui: &mut Ui, tier: &str, color: Color32) {
                 color.gamma_multiply(0.45),
             )
         };
-        Frame::new()
-            .fill(fill)
-            .stroke(Stroke::new(1.0f32, border))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(Margin::symmetric(8, 2))
-            .show(ui, |ui| {
-                ui.label(RichText::new(tier).size(11.5).strong().color(fg));
-            });
-    }
+        let galley = ui.fonts(|f| f.layout_no_wrap(tier.to_owned(), font, fg));
+        (galley, fill, border)
+    };
+    let text_size = galley.size();
+    let pad = egui::vec2(16.0, 6.0);
+    let (rect, _) = ui.allocate_exact_size(text_size + pad, Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(6), fill);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(6),
+        Stroke::new(1.0f32, border),
+        egui::StrokeKind::Inside,
+    );
+    p.galley(rect.center() - text_size / 2.0, galley, Color32::WHITE);
 }
 
 pub fn ore_icon(ui: &mut Ui, icons: &Icons, name: &str, size: f32) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     paint_icon(ui, icons, name, rect);
+    resp
+}
+
+pub fn ore_icon_force(ui: &mut Ui, icons: &Icons, name: &str, size: f32) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    paint_icon_with_force(ui, icons, name, rect, true);
     resp
 }
 

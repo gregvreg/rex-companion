@@ -20,6 +20,8 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\dist
 OutputBaseFilename={#OutputBaseName}
+SetupIconFile=..\assets\icon.ico
+UninstallDisplayIcon={app}\icon.ico
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -35,12 +37,13 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\target\release\rex-companion.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\assets\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\data\*.xlsx"; DestDir: "{app}\data"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\REx Reincarnated Companion"; Filename: "{app}\rex-companion.exe"
-Name: "{autodesktop}\REx Reincarnated Companion"; Filename: "{app}\rex-companion.exe"; Tasks: desktopicon
+Name: "{autoprograms}\REx Reincarnated Companion"; Filename: "{app}\rex-companion.exe"; IconFilename: "{app}\icon.ico"
+Name: "{autodesktop}\REx Reincarnated Companion"; Filename: "{app}\rex-companion.exe"; IconFilename: "{app}\icon.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\rex-companion.exe"; Description: "{cm:LaunchProgram,REx: Reincarnated Companion}"; Flags: nowait postinstall skipifsilent
