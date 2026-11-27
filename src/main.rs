@@ -5,7 +5,7 @@ mod theme;
 
 use calamine::{open_workbook_auto, Data, Reader};
 use eframe::egui;
-use rand::{seq::SliceRandom, Rng};
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -94,7 +94,6 @@ enum ShareAction {
 }
 #[derive(PartialEq, Clone, Copy)]
 enum Game {
-    Quiz,
     Higher,
     Mining,
 }
@@ -110,12 +109,7 @@ struct App {
     tier: String,
     only_events: bool,
     sort: String,
-    quiz_mode: usize,
-    quiz_idx: usize,
-    quiz_options: Vec<usize>,
-    streak: u64,
     higher_streak: u64,
-    answer: String,
     note: String,
     left: usize,
     right: usize,
@@ -1203,19 +1197,14 @@ impl App {
             save,
             save_path: sp,
             page: Page::Encyclopedia,
-            game: Game::Quiz,
+            game: Game::Higher,
             selected: 0,
             search,
             world,
             tier,
             only_events,
             sort,
-            quiz_mode: 0,
-            quiz_idx: 0,
-            quiz_options: vec![],
-            streak: 0,
             higher_streak: 0,
-            answer: String::new(),
             note: String::new(),
             left: 0,
             right: n.saturating_sub(1),
@@ -1268,7 +1257,6 @@ impl App {
             let src = a.save.profile_avatar.clone();
             a.load_avatar(ctx, &src);
         }
-        a.next_quiz();
         a.persist();
         a
     }
@@ -1276,33 +1264,6 @@ impl App {
         if let Ok(b) = serde_json::to_vec_pretty(&self.save) {
             let _ = fs::write(&self.save_path, b);
         }
-    }
-    fn next_quiz(&mut self) {
-        let eligible: Vec<usize> = self
-            .data
-            .ores
-            .iter()
-            .enumerate()
-            .filter(|(_, o)| !o.spawn.is_empty())
-            .map(|(i, _)| i)
-            .collect();
-        if eligible.is_empty() {
-            return;
-        }
-        let mut rng = rand::thread_rng();
-        self.quiz_idx = *eligible.choose(&mut rng).unwrap();
-        let distractors: Vec<usize> = eligible
-            .iter()
-            .copied()
-            .filter(|i| *i != self.quiz_idx)
-            .collect();
-        self.quiz_options = distractors
-            .choose_multiple(&mut rng, 3.min(distractors.len()))
-            .copied()
-            .chain([self.quiz_idx])
-            .collect();
-        self.quiz_options.shuffle(&mut rng);
-        self.answer.clear();
     }
     fn mine(&mut self) {
         let list: Vec<usize> = self
@@ -1377,25 +1338,6 @@ impl App {
             grouped.push(ch);
         }
         format!("1/{grouped}")
-    }
-    fn quiz_answer(&mut self, i: usize) {
-        let ok = i == self.quiz_idx;
-        if ok {
-            self.streak += 1
-        } else {
-            self.streak = 0
-        }
-        let key = if self.quiz_mode == 0 { "qcm" } else { "libre" };
-        let r = self.save.records.entry(key.into()).or_default();
-        *r = (*r).max(self.streak);
-        self.note = if ok {
-            "Bonne réponse !".to_owned()
-        } else {
-            format!("Raté : {}", self.data.ores[self.quiz_idx].name)
-        }
-        .into();
-        self.persist();
-        self.next_quiz();
     }
     fn higher(&mut self, right: bool) {
         let ok = (self.data.ores[self.right].rarity > self.data.ores[self.left].rarity) == right;

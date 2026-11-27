@@ -119,41 +119,6 @@ fn paint_check(ui: &Ui, rect: Rect, checked: bool) {
     }
 }
 
-fn choice_button(ui: &mut Ui, icons: &Icons, name: &str, size: Vec2) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let p = ui.painter();
-    p.rect_filled(
-        rect,
-        CornerRadius::same(8),
-        if resp.hovered() { t::hover() } else { t::raised() },
-    );
-    p.rect_stroke(
-        rect,
-        CornerRadius::same(8),
-        Stroke::new(1.0f32, t::border()),
-        egui::StrokeKind::Inside,
-    );
-    let icon = Rect::from_min_size(
-        egui::pos2(rect.left() + 12.0, rect.center().y - 18.0),
-        Vec2::splat(36.0),
-    );
-    t::paint_icon(ui, icons, name, icon);
-    let g = t::truncated(
-        ui,
-        name,
-        FontId::proportional(15.0),
-        t::text(),
-        rect.right() - icon.right() - 24.0,
-    );
-    let h = g.size().y;
-    ui.painter().galley(
-        egui::pos2(icon.right() + 12.0, rect.center().y - h / 2.0),
-        g,
-        t::text(),
-    );
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 impl App {
     pub(super) fn icon_job(&self, name: &str) -> IconJob {
         IconJob {
@@ -2156,7 +2121,6 @@ impl App {
             ui,
             &mut game,
             &[
-                (Game::Quiz, "Devine le bloc"),
                 (Game::Higher, "Plus ou moins"),
                 (Game::Mining, "Simulateur de minage"),
             ],
@@ -2165,120 +2129,9 @@ impl App {
         }
         ui.add_space(18.0);
         match self.game {
-            Game::Quiz => self.quiz(ui),
             Game::Higher => self.higher_game(ui),
             Game::Mining => self.mining(ui),
         }
-    }
-
-    fn quiz(&mut self, ui: &mut Ui) {
-        let key = if self.quiz_mode == 0 { "qcm" } else { "libre" };
-        ui.horizontal(|ui| {
-            let mut mode = self.quiz_mode;
-            if t::segmented(ui, &mut mode, &[(0, "QCM"), (1, "Saisie libre")]) {
-                self.quiz_mode = mode;
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "Record {}",
-                        self.save.records.get(key).unwrap_or(&0)
-                    ))
-                    .color(t::muted()),
-                );
-                ui.label(RichText::new(format!("Série {}", self.streak)).color(t::text()));
-            });
-        });
-        ui.add_space(12.0);
-        let Some(o) = self.data.ores.get(self.quiz_idx).cloned() else {
-            return;
-        };
-        t::card().inner_margin(Margin::same(22)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            t::section(ui, "À quel minerai correspond ce message ?");
-            ui.add_space(6.0);
-            ui.label(RichText::new(&o.spawn).size(17.0).italics().color(t::text()));
-        });
-        ui.add_space(12.0);
-        let mut pick = None;
-        if self.quiz_mode == 0 {
-            let opts = self.quiz_options.clone();
-            let w = ((ui.available_width() - 8.0) / 2.0).min(380.0);
-            for chunk in opts.chunks(2) {
-                ui.horizontal(|ui| {
-                    for i in chunk {
-                        if let Some(x) = self.data.ores.get(*i) {
-                            if choice_button(ui, &self.icons, &x.name, egui::vec2(w, 58.0))
-                                .clicked()
-                            {
-                                pick = Some(*i);
-                            }
-                        }
-                    }
-                });
-            }
-        } else {
-            let mut submit = false;
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.answer)
-                        .hint_text("Nom du minerai…")
-                        .desired_width(320.0)
-                        .margin(Margin::symmetric(10, 6)),
-                );
-                if t::primary_button(ui, "Valider").clicked() {
-                    submit = true;
-                }
-            });
-            if submit {
-                pick = self
-                    .data
-                    .ores
-                    .iter()
-                    .position(|x| x.name.eq_ignore_ascii_case(&self.answer));
-            }
-            let q = self.answer.to_lowercase();
-            if !q.is_empty() {
-                let suggestions: Vec<usize> = self
-                    .data
-                    .ores
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, x)| x.name.to_lowercase().contains(&q))
-                    .map(|(i, _)| i)
-                    .take(6)
-                    .collect();
-                if !suggestions.is_empty() {
-                    ui.add_space(6.0);
-                    ui.allocate_ui(egui::vec2(330.0, 0.0), |ui| {
-                        t::card().inner_margin(Margin::same(4)).show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            for i in suggestions {
-                                let x = &self.data.ores[i];
-                                let resp = Row {
-                                    name: &x.name,
-                                    subtitle: "",
-                                    right_top: "",
-                                    right_bottom: "",
-                                    right_bottom_color: t::muted(),
-                                    selected: false,
-                                    height: 36.0,
-                                }
-                                .show(ui, &self.icons);
-                                if resp.clicked() {
-                                    pick = Some(i);
-                                }
-                            }
-                        });
-                    });
-                }
-            }
-        }
-        if let Some(i) = pick {
-            self.quiz_answer(i);
-        }
-        ui.add_space(10.0);
-        note_label(ui, &self.note);
     }
 
     fn versus_card(&self, ui: &mut Ui, ore: &Ore, reveal: bool, width: f32) {
@@ -2751,7 +2604,6 @@ impl App {
                 self.last_drop = None;
                 self.icons = Icons::new(ctx, Self::icon_jobs(&self.data, &self.save));
                 self.persist();
-                self.next_quiz();
                 self.note = "Classeur rechargé.".into();
             }
             Err(e) => self.note = e,

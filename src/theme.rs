@@ -169,8 +169,6 @@ pub fn card_bg() -> Color32 { palette().card }
 #[inline]
 pub fn raised() -> Color32 { palette().raised }
 #[inline]
-pub fn hover() -> Color32 { palette().hover }
-#[inline]
 pub fn sunken() -> Color32 { palette().sunken }
 #[inline]
 pub fn border() -> Color32 { palette().border }
