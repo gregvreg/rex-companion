@@ -1,25 +1,48 @@
-# REx: Reincarnated Companion
+<div align="center">
 
-**A native desktop companion for REx: Reincarnated.** Browse blocks, track your collection, calculate variant odds, and keep your progress close at hand.
+# ⛏️ REx: Reincarnated Companion
 
-Built with Rust and [egui](https://github.com/emilk/egui) for Linux desktops.
+### Your desktop companion for exploring, collecting, and tracking every block.
 
-## Features
+Built with **Rust** and **egui** for Linux.
 
-- **Block encyclopedia** — search and filter by world, rarity tier, and event status. Rarity sorting keeps tiers together, then sorts blocks within each tier.
-- **Wiki artwork** — load each block's lead image from the REx: Reincarnated Fandom wiki. Animated GIFs are supported and images are cached locally.
-- **Custom image sources** — override a block's wiki page or paste a direct image URL, including a GIF. Open both fields from the link icon in the block details.
-- **Completionist and badges** — mark collected blocks, track progress by world and layer, and earn completion badges.
-- **Mini-games** — identify blocks from spawn messages, compare rarity, or try the mining simulator.
-- **Inventory and stats** — record simulated drops, track discoveries, and keep mini-game records.
-- **Saved preferences** — encyclopedia filters, custom image links, completion, inventory, and records are stored locally and restored on the next launch.
-- **Native Wayland and X11 support**.
+![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust&logoColor=white)
+![Linux](https://img.shields.io/badge/Platform-Linux-informational?logo=linux&logoColor=white)
+![egui](https://img.shields.io/badge/UI-egui-blue)
 
-## Variant odds
+</div>
 
-The workbook's base rarity and rarity tier are used to calculate Ionized and Spectral odds. If the workbook provides explicit variant odds, those values take precedence. Otherwise, the companion multiplies base rarity by the tier multipliers below:
+---
 
-| Rarity tier | Ionized | Spectral |
+## 🧭 Contents
+
+- [✨ Features](#features)
+- [🎲 Variant odds](#variant-odds)
+- [📊 Spreadsheet data](#spreadsheet-data)
+- [🚀 Quick start](#quick-start)
+- [🛠️ Build from source](#build-from-source)
+- [🐧 Arch Linux installation](#arch-linux-installation)
+- [💾 Local files](#local-files)
+- [🔧 Tech stack](#tech-stack)
+
+<a id="features"></a>
+## ✨ Features
+
+| | |
+| --- | --- |
+| 📚 **Explore** | Search and filter blocks by world and rarity tier. Rarity sorting keeps tiers grouped. |
+| 🖼️ **Personalize** | Load artwork from the Fandom wiki, or set a custom wiki page or direct image URL. Animated GIFs are supported. |
+| ✅ **Collect** | Mark blocks as collected, follow completion by world and layer, and earn badges. |
+| 🎮 **Play** | Try spawn-message quizzes, compare rarity, mine simulated drops, and track your inventory and records. |
+
+Your encyclopedia filters, collection, custom image sources, inventory, and game records are saved locally and restored on your next launch. Artwork is cached to speed up future visits.
+
+<a id="variant-odds"></a>
+## 🎲 Variant odds
+
+Ionized and Spectral odds are calculated from each block's **base rarity** and **rarity tier**. Explicit variant odds in the workbook take priority; otherwise, the tier multipliers below are used.
+
+| Rarity tier | ⚡ Ionized | 🌌 Spectral |
 | --- | ---: | ---: |
 | Common | 110× | 1,650× |
 | Uncommon | 100× | 1,500× |
@@ -36,82 +59,86 @@ The workbook's base rarity and rarity tier are used to calculate Ionized and Spe
 | Imaginary | 15× | 225× |
 | Zenith | 10× | 150× |
 
-## Data source
+<a id="spreadsheet-data"></a>
+## 📊 Spreadsheet data
 
-The spreadsheet is the source of block names, base rarity, rarity tier, world, layer, cave, and any optional event or variant data it contains. The app does not invent missing event data.
+The workbook is the source for block names, base rarity, rarity tier, world, layer, cave, and any event or variant data it contains. Missing event data is left absent.
 
-By default, the app selects the most recently modified `.xlsx` file in:
+By default, REx loads the most recently modified `.xlsx` file from:
 
 ```text
 /home/greg/Documents/Rex/rex-table/xlsx/
 ```
 
-The normalized workbook should include these columns:
+The normalized workbook needs these columns:
 
 | Required | Optional |
 | --- | --- |
 | `Block Name`, `Rarity`, `Rarity Tier`, `World`, `Layer` | `Cave`, `Ionized`, `Spectral`, `Spawn Message` |
 
-An explicit workbook path overrides automatic discovery. The data cache is refreshed when the workbook path, modification time, or file size changes.
+You can pass a workbook path explicitly to override automatic discovery. The parsed-data cache is refreshed when the workbook path, modification time, or file size changes.
 
-## Build and run
-
-Install Rust and the Linux development libraries, then build from the project directory:
-
-```bash
-cargo build --release
-```
-
-Launch with the default workbook:
+<a id="quick-start"></a>
+## 🚀 Quick start
 
 ```bash
 cargo run --release
 ```
 
-Or pass a workbook explicitly:
+Use a specific workbook:
 
 ```bash
 cargo run --release -- "/path/to/rex-table.xlsx"
 ```
 
-### Inspect workbook data
+<a id="build-from-source"></a>
+## 🛠️ Build from source
 
-After building, use the binary to inspect the workbook or list its blocks:
+Install Rust and the Linux development libraries, then build the optimized application:
+
+```bash
+cargo build --release
+```
+
+Inspect a workbook or print its block list:
 
 ```bash
 ./target/release/rex-companion --inspect-data "/path/to/rex-table.xlsx"
 ./target/release/rex-companion --list-blocks "/path/to/rex-table.xlsx"
 ```
 
-## Arch Linux installation
+<a id="arch-linux-installation"></a>
+## 🐧 Arch Linux installation
 
-The project includes an installation helper for the author's Arch Linux setup. It checks for Rust and these system packages, builds the release binary, installs a desktop entry, and copies the latest workbook into the app's data directory:
+The included installer is tailored to the author's Arch Linux setup. It checks for Rust and the required packages, builds the release binary, installs a desktop entry, and copies the newest workbook into the app's data directory.
 
 ```bash
 sudo pacman -S rust base-devel pkgconf libxkbcommon wayland libx11 mesa
 ./install.sh
 ```
 
-The helper expects the workbook folder shown above and a Hyprland Lua keybind file at `~/.config/hypr/config/keybinds.lua`. When that file exists, it configures **Super + P** for REx and **Super + Space** for the Serpantinum launcher. Review `install.sh` and adjust its paths and keybindings if your setup differs.
+If it finds `~/.config/hypr/config/keybinds.lua`, the script assigns **Super + P** to REx and **Super + Space** to the Serpantinum launcher. The installer also assumes the workbook folder listed above; review its paths and keybind changes before using it on another setup.
 
-To remove the installed binary and desktop entry:
+Uninstall the application with:
 
 ```bash
 ./uninstall.sh
 ```
 
-Your save data and downloaded workbook are kept under `~/.local/share/rex-reincarnated/`.
+Your save data and copied workbook remain under `~/.local/share/rex-reincarnated/`.
 
-## Local files
+<a id="local-files"></a>
+## 💾 Local files
 
-| Path | Contents |
+| Location | Contents |
 | --- | --- |
 | `~/.local/share/rex-reincarnated/save.json` | Completion, filters, custom links, inventory, and records |
 | `~/.local/share/rex-reincarnated/data-cache.json` | Parsed workbook data |
 | `~/.cache/rex-reincarnated/block-images/` | Downloaded block artwork |
 
-## Tech stack
+<a id="tech-stack"></a>
+## 🔧 Tech stack
 
-- Rust
-- [egui](https://github.com/emilk/egui) / [eframe](https://github.com/emilk/egui/tree/master/crates/eframe)
-- [Calamine](https://github.com/tafia/calamine) for Excel workbook parsing
+- 🦀 [Rust](https://www.rust-lang.org/)
+- 🎨 [egui](https://github.com/emilk/egui) and [eframe](https://github.com/emilk/egui/tree/master/crates/eframe)
+- 📄 [Calamine](https://github.com/tafia/calamine) for Excel workbook parsing
