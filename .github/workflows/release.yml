@@ -1,0 +1,42 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Build Linux (x86_64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux GUI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Package release archive
+        run: |
+          PKG="rex-companion-${GITHUB_REF_NAME}-linux-x86_64"
+          mkdir -p "$PKG/data"
+          cp target/release/rex-companion "$PKG/"
+          cp data/*.xlsx "$PKG/data/"
+          cp install.sh uninstall.sh README.md "$PKG/"
+          tar -czf "${PKG}.tar.gz" "$PKG"
+
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: rex-companion-*-linux-x86_64.tar.gz
+          generate_release_notes: true

@@ -8,9 +8,10 @@ use eframe::egui::{
     RichText, ScrollArea, Sense, Stroke, Ui, Vec2,
 };
 
-const PAGES: [(Page, &str); 5] = [
+const PAGES: [(Page, &str); 6] = [
     (Page::Encyclopedia, "Encyclopedia"),
     (Page::Completionist, "Collection"),
+    (Page::Tracker, "Drops & RNG"),
     (Page::Profile, "Profile & Badges"),
     (Page::Games, "Higher or Lower"),
     (Page::Settings, "Settings"),
@@ -250,6 +251,7 @@ impl App {
             .show(ctx, |ui| match self.page {
                 Page::Encyclopedia => self.encyclopedia(ui),
                 Page::Completionist => self.completionist(ui),
+                Page::Tracker => self.tracker(ui),
                 Page::Profile => self.profile(ui),
                 Page::Games => self.games(ui),
                 Page::Settings => self.settings(ui),
@@ -856,11 +858,45 @@ impl App {
             self.update_detail_image(&ctx);
         }
 
+        let mut focus_search = false;
+        if !ctx.wants_keyboard_input() {
+            let (slash, up, down, space) = ctx.input(|i| {
+                (
+                    i.key_pressed(egui::Key::Slash),
+                    i.key_pressed(egui::Key::ArrowUp),
+                    i.key_pressed(egui::Key::ArrowDown),
+                    i.key_pressed(egui::Key::Space),
+                )
+            });
+            if slash {
+                focus_search = true;
+            } else if !ids.is_empty() {
+                if let Some(pos) = ids.iter().position(|&id| id == self.selected) {
+                    if down && pos + 1 < ids.len() {
+                        self.selected = ids[pos + 1];
+                        self.update_detail_image(&ctx);
+                    } else if up && pos > 0 {
+                        self.selected = ids[pos - 1];
+                        self.update_detail_image(&ctx);
+                    }
+                }
+                if space {
+                    if let Some(o) = self.data.ores.get(self.selected) {
+                        let key = completion_key(&o.world, &o.name);
+                        if !self.save.completed.remove(&key) {
+                            self.save.completed.insert(key);
+                        }
+                        self.persist();
+                    }
+                }
+            }
+        }
+
         t::header(
             ui,
             "Encyclopedia",
             &format!(
-                "Showing {} of {} ores",
+                "Showing {} of {} ores  ·  Shortcuts: / search, ↑↓ navigate, Space toggle obtained",
                 ids.len(),
                 self.data.ores.len()
             ),
@@ -868,7 +904,10 @@ impl App {
         let world_list = worlds(&self.data);
         let tier_list = tier_names(&self.data);
         ui.horizontal_wrapped(|ui| {
-            search_field(ui, &mut self.search, "Search ores, layers…");
+            let search_resp = search_field(ui, &mut self.search, "Search ores, layers…");
+            if focus_search {
+                search_resp.request_focus();
+            }
             filter_combo(ui, "enc-world", "World", &mut self.world, &world_list);
             filter_combo(ui, "enc-tier", "Tier", &mut self.tier, &tier_list);
             egui::ComboBox::from_id_salt("enc-sort")
@@ -1044,11 +1083,14 @@ impl App {
 
         let key = completion_key(&o.world, &o.name);
         let done = self.save.completed.contains(&key);
-        ui.horizontal(|ui| {
+        let has_ionized = self.save.completed_ionized.contains(&key);
+        let has_spectral = self.save.completed_spectral.contains(&key);
+        let in_wishlist = self.save.wishlist.contains(&key);
+        ui.horizontal_wrapped(|ui| {
             let (label, color, fill) = if done {
-                ("✔  Obtenu", t::success(), t::success().gamma_multiply(0.10))
+                ("✔  Obtained", t::success(), t::success().gamma_multiply(0.10))
             } else {
-                ("Marquer comme obtenu", t::text(), t::raised())
+                ("Mark as obtained", t::text(), t::raised())
             };
             let button = egui::Button::new(RichText::new(label).color(color))
                 .fill(fill)
@@ -1065,6 +1107,97 @@ impl App {
                     self.save.completed.remove(&key);
                 } else {
                     self.save.completed.insert(key.clone());
+                }
+                self.persist();
+            }
+
+            let ion_color = Color32::from_rgb(245, 200, 65);
+            let ion_btn = egui::Button::new(
+                RichText::new(if has_ionized { "⚡ Ionized ✔" } else { "⚡ Ionized" }).color(
+                    if has_ionized { ion_color } else { t::muted() },
+                ),
+            )
+            .fill(if has_ionized {
+                ion_color.gamma_multiply(0.12)
+            } else {
+                t::raised()
+            })
+            .stroke(Stroke::new(
+                1.0f32,
+                if has_ionized {
+                    ion_color.gamma_multiply(0.45)
+                } else {
+                    t::border()
+                },
+            ));
+            if ui.add(ion_btn).clicked() {
+                if has_ionized {
+                    self.save.completed_ionized.remove(&key);
+                } else {
+                    self.save.completed_ionized.insert(key.clone());
+                    self.save.completed.insert(key.clone());
+                }
+                self.persist();
+            }
+
+            let spec_color = Color32::from_rgb(175, 130, 255);
+            let spec_btn = egui::Button::new(
+                RichText::new(if has_spectral {
+                    "🌌 Spectral ✔"
+                } else {
+                    "🌌 Spectral"
+                })
+                .color(if has_spectral { spec_color } else { t::muted() }),
+            )
+            .fill(if has_spectral {
+                spec_color.gamma_multiply(0.12)
+            } else {
+                t::raised()
+            })
+            .stroke(Stroke::new(
+                1.0f32,
+                if has_spectral {
+                    spec_color.gamma_multiply(0.45)
+                } else {
+                    t::border()
+                },
+            ));
+            if ui.add(spec_btn).clicked() {
+                if has_spectral {
+                    self.save.completed_spectral.remove(&key);
+                } else {
+                    self.save.completed_spectral.insert(key.clone());
+                    self.save.completed.insert(key.clone());
+                }
+                self.persist();
+            }
+
+            let wish_btn = egui::Button::new(
+                RichText::new(if in_wishlist {
+                    "★ Target"
+                } else {
+                    "☆ Pin Target"
+                })
+                .color(if in_wishlist { t::gold() } else { t::muted() }),
+            )
+            .fill(if in_wishlist {
+                t::gold().gamma_multiply(0.12)
+            } else {
+                t::raised()
+            })
+            .stroke(Stroke::new(
+                1.0f32,
+                if in_wishlist {
+                    t::gold().gamma_multiply(0.45)
+                } else {
+                    t::border()
+                },
+            ));
+            if ui.add(wish_btn).clicked() {
+                if in_wishlist {
+                    self.save.wishlist.retain(|k| k != &key);
+                } else {
+                    self.save.wishlist.push(key.clone());
                 }
                 self.persist();
             }
@@ -1257,9 +1390,11 @@ impl App {
         t::header(
             ui,
             "Collection",
-            "Check off obtained blocks. Progress and badges are saved locally.",
+            "Check off obtained blocks, track Ionized/Spectral variants, and plan your next hunt.",
         );
         let (done, total) = progress(&self.data.ores, &self.save.completed, None, None);
+        let ion_count = self.save.completed_ionized.len();
+        let spec_count = self.save.completed_spectral.len();
         t::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -1276,11 +1411,119 @@ impl App {
                             .size(15.0)
                             .color(t::muted()),
                     );
+                    if spec_count > 0 {
+                        ui.label(
+                            RichText::new(format!("🌌 {spec_count}"))
+                                .size(13.0)
+                                .color(Color32::from_rgb(175, 130, 255)),
+                        );
+                    }
+                    if ion_count > 0 {
+                        ui.label(
+                            RichText::new(format!("⚡ {ion_count}"))
+                                .size(13.0)
+                                .color(Color32::from_rgb(245, 200, 65)),
+                        );
+                    }
                 });
             });
             ui.add_space(4.0);
             t::progress_bar(ui, ratio(done, total), t::accent());
         });
+
+        // Hunting Targets (Wishlist)
+        if !self.save.wishlist.is_empty() {
+            ui.add_space(8.0);
+            let mut remove_wish: Option<String> = None;
+            let mut check_wish: Option<String> = None;
+            t::card().inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("★ Hunting Targets")
+                            .size(12.5)
+                            .strong()
+                            .color(t::gold()),
+                    );
+                    ui.add_space(4.0);
+                    for key in &self.save.wishlist {
+                        let ore = self
+                            .data
+                            .ores
+                            .iter()
+                            .find(|o| completion_key(&o.world, &o.name) == *key);
+                        let obtained = self.save.completed.contains(key);
+                        Frame::new()
+                            .fill(t::raised())
+                            .stroke(Stroke::new(
+                                1.0f32,
+                                if obtained {
+                                    t::success().gamma_multiply(0.5)
+                                } else {
+                                    t::border()
+                                },
+                            ))
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(Margin::symmetric(8, 4))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    if let Some(o) = ore {
+                                        t::ore_icon(ui, &self.icons, &o.name, 18.0);
+                                        ui.label(
+                                            RichText::new(&o.name)
+                                                .size(12.5)
+                                                .strong()
+                                                .color(if obtained {
+                                                    t::success()
+                                                } else {
+                                                    t::text()
+                                                }),
+                                        );
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} · {} · {}",
+                                                o.world,
+                                                o.layer,
+                                                Self::rarity(o.rarity)
+                                            ))
+                                            .size(11.0)
+                                            .color(t::muted()),
+                                        );
+                                    } else {
+                                        ui.label(RichText::new(key).size(12.0).color(t::muted()));
+                                    }
+                                    if !obtained
+                                        && ui
+                                            .small_button("✔")
+                                            .on_hover_text("Mark obtained")
+                                            .clicked()
+                                    {
+                                        check_wish = Some(key.clone());
+                                    }
+                                    if ui
+                                        .small_button("✕")
+                                        .on_hover_text("Remove target")
+                                        .clicked()
+                                    {
+                                        remove_wish = Some(key.clone());
+                                    }
+                                });
+                            });
+                    }
+                });
+            });
+            if let Some(k) = check_wish {
+                self.save.completed.insert(k.clone());
+                self.save.wishlist.retain(|w| w != &k);
+                self.persist();
+            }
+            if let Some(k) = remove_wish {
+                self.save.wishlist.retain(|w| w != &k);
+                self.persist();
+            }
+        }
+
         ui.add_space(10.0);
         let world_list = worlds(&self.data);
         let (cols, card_w) = grid(ui.available_width(), 170.0, 8.0);
@@ -1295,7 +1538,82 @@ impl App {
                 }
             });
         }
-        ui.add_space(12.0);
+
+        // Best Layers to Hunt recommendation
+        ui.add_space(8.0);
+        egui::CollapsingHeader::new(
+            RichText::new("🧭 Best Layers to Hunt")
+                .size(12.5)
+                .color(t::muted()),
+        )
+        .id_salt("best-layers-hunt")
+        .show(ui, |ui| {
+            let mut layer_stats: Vec<(String, String, usize, usize, Option<(String, f64)>)> =
+                Vec::new();
+            for (w, l) in layers(&self.data, &self.world) {
+                let (d, tt) = progress(&self.data.ores, &self.save.completed, Some(&w), Some(&l));
+                let missing = tt.saturating_sub(d);
+                if missing == 0 {
+                    continue;
+                }
+                let easiest = self
+                    .data
+                    .ores
+                    .iter()
+                    .filter(|o| {
+                        o.world == w
+                            && o.layer == l
+                            && !self.save.completed.contains(&completion_key(&o.world, &o.name))
+                    })
+                    .min_by(|a, b| a.rarity.total_cmp(&b.rarity))
+                    .map(|o| (o.name.clone(), o.rarity));
+                layer_stats.push((w, l, missing, tt, easiest));
+            }
+            layer_stats.sort_by(|a, b| {
+                b.2.cmp(&a.2).then_with(|| {
+                    let ra = a.4.as_ref().map(|x| x.1).unwrap_or(f64::MAX);
+                    let rb = b.4.as_ref().map(|x| x.1).unwrap_or(f64::MAX);
+                    ra.total_cmp(&rb)
+                })
+            });
+            if layer_stats.is_empty() {
+                ui.label(
+                    RichText::new("All layers complete in this selection!")
+                        .size(12.0)
+                        .color(t::success()),
+                );
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    for (w, l, missing, tt, easiest) in layer_stats.into_iter().take(6) {
+                        Frame::new()
+                            .fill(t::card_bg())
+                            .stroke(Stroke::new(1.0f32, t::border()))
+                            .corner_radius(CornerRadius::same(7))
+                            .inner_margin(Margin::symmetric(10, 6))
+                            .show(ui, |ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("{w} · {l}"))
+                                            .size(12.5)
+                                            .strong()
+                                            .color(t::text()),
+                                    );
+                                    let ease = easiest
+                                        .map(|(n, r)| format!(" · easiest: {n} ({})", Self::rarity(r)))
+                                        .unwrap_or_default();
+                                    ui.label(
+                                        RichText::new(format!("{missing}/{tt} left{ease}"))
+                                            .size(11.5)
+                                            .color(t::muted()),
+                                    );
+                                });
+                            });
+                    }
+                });
+            }
+        });
+
+        ui.add_space(10.0);
         ui.horizontal_wrapped(|ui| {
             search_field(ui, &mut self.search, "Search…");
             filter_combo(ui, "comp-world", "World", &mut self.world, &world_list);
@@ -1352,8 +1670,20 @@ impl App {
                                 break;
                             };
                             let checked = self.save.completed.contains(&entry.key);
+                            let has_ion = self.save.completed_ionized.contains(&entry.key);
+                            let has_spec = self.save.completed_spectral.contains(&entry.key);
+                            let variant_tag = match (has_ion, has_spec) {
+                                (true, true) => "⚡🌌 · ",
+                                (true, false) => "⚡ · ",
+                                (false, true) => "🌌 · ",
+                                (false, false) => "",
+                            };
                             ui.allocate_ui(egui::vec2(col_w, 46.0), |ui| {
-                                let sub = format!("{} · {}", entry.world, entry.layers.join(" · "));
+                                let sub = format!(
+                                    "{variant_tag}{} · {}",
+                                    entry.world,
+                                    entry.layers.join(" · ")
+                                );
                                 let resp = Row {
                                     name: &entry.name,
                                     subtitle: &sub,
@@ -1383,6 +1713,333 @@ impl App {
             }
             self.persist();
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Drops & RNG Calculator
+    // ------------------------------------------------------------------
+
+    fn tracker(&mut self, ui: &mut Ui) {
+        t::header(
+            ui,
+            "Drops & RNG",
+            "Real Discord drop history, mining stats, and Dry / RNG probability calculator.",
+        );
+
+        let rarest_str = self
+            .rarest_discord_drop()
+            .map(|d| {
+                let badge = if d.variant == discord::Variant::Normal {
+                    String::new()
+                } else {
+                    format!("{} ", d.variant.badge())
+                };
+                format!("{badge}{} · {}", d.ore_name, d.rarity_text)
+            })
+            .unwrap_or_else(|| "—".into());
+        let blocks_str = if self.save.max_blocks_mined > 0 {
+            format_u64_grouped(self.save.max_blocks_mined)
+        } else {
+            "—".into()
+        };
+        let variants_str = format!(
+            "⚡ {}  ·  🌌 {}",
+            self.save.completed_ionized.len(),
+            self.save.completed_spectral.len()
+        );
+        let tiles = [
+            ("Tracked Drops", self.save.discord_drops.len().to_string()),
+            ("Rarest Find", rarest_str),
+            ("Blocks Mined", blocks_str),
+            ("Variants Unlocked", variants_str),
+        ];
+        let (cols, w) = grid(ui.available_width(), 200.0, 8.0);
+        for chunk in tiles.chunks(cols) {
+            ui.horizontal(|ui| {
+                for (label, value) in chunk {
+                    t::stat_tile(ui, label, value, w - 2.0);
+                }
+            });
+        }
+        ui.add_space(12.0);
+
+        ScrollArea::vertical()
+            .id_salt("tracker-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                // RNG / Dry Calculator
+                t::card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    t::section(ui, "RNG / Dry Calculator");
+                    if self.data.ores.is_empty() {
+                        ui.label(RichText::new("Load a workbook first.").color(t::muted()));
+                    } else {
+                        if self.rng_selected_ore >= self.data.ores.len() {
+                            self.rng_selected_ore = 0;
+                        }
+                        let q = self.rng_ore_search.trim().to_lowercase();
+                        ui.horizontal_wrapped(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.rng_ore_search)
+                                    .hint_text("Filter ore…")
+                                    .desired_width(170.0),
+                            );
+                            let selected_label = {
+                                let o = &self.data.ores[self.rng_selected_ore];
+                                format!("{} ({})", o.name, o.world)
+                            };
+                            egui::ComboBox::from_id_salt("rng-ore-combo")
+                                .selected_text(selected_label)
+                                .width(240.0)
+                                .show_ui(ui, |ui| {
+                                    for (idx, o) in self.data.ores.iter().enumerate() {
+                                        if q.is_empty()
+                                            || o.name.to_lowercase().contains(&q)
+                                            || o.world.to_lowercase().contains(&q)
+                                        {
+                                            ui.selectable_value(
+                                                &mut self.rng_selected_ore,
+                                                idx,
+                                                format!(
+                                                    "{} ({}) · {}",
+                                                    o.name,
+                                                    o.world,
+                                                    Self::rarity(o.rarity)
+                                                ),
+                                            );
+                                        }
+                                    }
+                                });
+                            let mut var = self.rng_variant;
+                            if t::segmented(
+                                ui,
+                                &mut var,
+                                &[
+                                    (discord::Variant::Normal, "Normal"),
+                                    (discord::Variant::Ionized, "⚡ Ionized"),
+                                    (discord::Variant::Spectral, "🌌 Spectral"),
+                                ],
+                            ) {
+                                self.rng_variant = var;
+                            }
+                        });
+                        ui.add_space(8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("Blocks mined:").color(t::muted()));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.rng_blocks_input)
+                                    .desired_width(140.0)
+                                    .hint_text("e.g. 25000000"),
+                            );
+                            if self.save.max_blocks_mined > 0
+                                && ui.button("Use Discord total").clicked()
+                            {
+                                self.rng_blocks_input = self.save.max_blocks_mined.to_string();
+                            }
+                            ui.add_space(10.0);
+                            ui.label(RichText::new("Luck:").color(t::muted()));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.rng_luck_input)
+                                    .desired_width(60.0)
+                                    .hint_text("1"),
+                            );
+                            ui.label(RichText::new("×").color(t::muted()));
+                        });
+                        ui.add_space(10.0);
+
+                        let ore = &self.data.ores[self.rng_selected_ore];
+                        let base_denom = match self.rng_variant {
+                            discord::Variant::Normal => ore.rarity,
+                            discord::Variant::Ionized => {
+                                ionized_rarity(ore).unwrap_or(ore.rarity)
+                            }
+                            discord::Variant::Spectral => {
+                                spectral_rarity(ore).unwrap_or(ore.rarity)
+                            }
+                        }
+                        .max(1.0);
+                        let luck = self
+                            .rng_luck_input
+                            .trim()
+                            .replace(',', ".")
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|v| *v > 0.0)
+                            .unwrap_or(1.0);
+                        let eff_denom = (base_denom / luck).max(1.0);
+                        let blocks: f64 = self
+                            .rng_blocks_input
+                            .chars()
+                            .filter(|c| c.is_ascii_digit())
+                            .collect::<String>()
+                            .parse::<f64>()
+                            .unwrap_or(0.0);
+                        let expected = blocks / eff_denom;
+                        // 1 - (1 - 1/N)^k computed accurately without underflow
+                        let p_drop = if eff_denom <= 1.0 {
+                            if blocks > 0.0 { 1.0 } else { 0.0 }
+                        } else {
+                            let log_miss = blocks * (-1.0 / eff_denom).ln_1p();
+                            (-log_miss.exp_m1()).clamp(0.0, 1.0)
+                        };
+                        let pct = p_drop * 100.0;
+                        let dry_pct = (1.0 - p_drop) * 100.0;
+
+                        let b50 = (eff_denom * 2.0_f64.ln()).ceil() as u64;
+                        let b90 = (eff_denom * 10.0_f64.ln()).ceil() as u64;
+                        let b99 = (eff_denom * 100.0_f64.ln()).ceil() as u64;
+
+                        Frame::new()
+                            .fill(t::sunken())
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(Margin::same(12))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal_wrapped(|ui| {
+                                    t::ore_icon(ui, &self.icons, &ore.name, 28.0);
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} ({})",
+                                            ore.name,
+                                            self.rng_variant.label()
+                                        ))
+                                        .size(15.0)
+                                        .strong()
+                                        .color(t::text()),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "Effective odds: {}",
+                                            Self::rarity(eff_denom)
+                                        ))
+                                        .size(13.0)
+                                        .color(t::muted()),
+                                    );
+                                });
+                                ui.add_space(6.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("{pct:.2}% chance of ≥ 1 drop"))
+                                            .size(16.0)
+                                            .strong()
+                                            .color(t::accent()),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "· Expected: {expected:.2} drops · Still dry? You're in the unluckiest {dry_pct:.1}%"
+                                        ))
+                                        .size(12.5)
+                                        .color(t::muted()),
+                                    );
+                                });
+                                ui.add_space(4.0);
+                                t::progress_bar(ui, p_drop as f32, t::accent());
+                                ui.add_space(6.0);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Milestones →  50%: {} blocks   ·   90%: {} blocks   ·   99%: {} blocks",
+                                        format_u64_grouped(b50),
+                                        format_u64_grouped(b90),
+                                        format_u64_grouped(b99),
+                                    ))
+                                    .size(12.0)
+                                    .color(t::faint()),
+                                );
+                            });
+                    }
+                });
+
+                ui.add_space(12.0);
+
+                // Discord Drop History
+                t::card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        t::section(ui, "Discord Drop History");
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if self.discord_configured() {
+                                let ctx = ui.ctx().clone();
+                                if ui
+                                    .add_enabled(
+                                        !self.discord_syncing,
+                                        egui::Button::new(if self.discord_syncing {
+                                            "Syncing…"
+                                        } else {
+                                            "Sync Now"
+                                        }),
+                                    )
+                                    .clicked()
+                                {
+                                    self.start_discord_sync(&ctx, discord::SyncMode::Incremental);
+                                }
+                            }
+                        });
+                    });
+                    if self.save.discord_drops.is_empty() {
+                        ui.label(
+                            RichText::new(
+                                "No Discord drops recorded yet. Configure your bot in Settings → Discord Tracker and run Sync Full History.",
+                            )
+                            .color(t::muted()),
+                        );
+                    } else {
+                        ui.add_space(4.0);
+                        search_field(
+                            ui,
+                            &mut self.drop_search,
+                            "Filter drops by ore, world, event, loadout…",
+                        );
+                        ui.add_space(8.0);
+                        let dq = self.drop_search.trim().to_lowercase();
+                        for drop in self.save.discord_drops.iter().filter(|d| {
+                            dq.is_empty()
+                                || format!(
+                                    "{} {} {} {} {}",
+                                    d.ore_name,
+                                    d.world,
+                                    d.variant.label(),
+                                    d.event,
+                                    d.loadout
+                                )
+                                .to_lowercase()
+                                .contains(&dq)
+                        }) {
+                            let mut meta_parts = vec![drop.world.clone()];
+                            if !drop.event.is_empty() {
+                                meta_parts.push(format!("Event: {}", drop.event));
+                            }
+                            if let Some(bm) = drop.blocks_mined {
+                                meta_parts.push(format!("{} mined", format_u64_grouped(bm)));
+                            }
+                            if !drop.loadout.is_empty() {
+                                meta_parts.push(drop.loadout.clone());
+                            }
+                            let sub = meta_parts.join(" · ");
+                            let title = if drop.variant == discord::Variant::Normal {
+                                drop.ore_name.clone()
+                            } else {
+                                format!("{}  {}", drop.ore_name, drop.variant.badge())
+                            };
+                            let badge_color = match drop.variant {
+                                discord::Variant::Normal => t::muted(),
+                                discord::Variant::Ionized => Color32::from_rgb(245, 200, 65),
+                                discord::Variant::Spectral => Color32::from_rgb(175, 130, 255),
+                            };
+                            let date_short = drop.timestamp.get(..10).unwrap_or("");
+                            Row {
+                                name: &title,
+                                subtitle: &sub,
+                                right_top: &drop.rarity_text,
+                                right_bottom: date_short,
+                                right_bottom_color: badge_color,
+                                selected: false,
+                                height: 46.0,
+                            }
+                            .show(ui, &self.icons);
+                        }
+                    }
+                });
+            });
     }
 
     // ------------------------------------------------------------------
@@ -1883,12 +2540,16 @@ impl App {
             });
 
         ui.add_space(12.0);
-        let (cols, w) = grid(ui.available_width(), 180.0, 8.0);
-        let w = if cols >= 3 {
-            (ui.available_width() - 16.0) / 3.0
-        } else {
-            w
-        };
+        let rarest_find = self.rarest_discord_drop().map(|d| {
+            let badge = if d.variant == discord::Variant::Normal {
+                String::new()
+            } else {
+                format!("{} ", d.variant.badge())
+            };
+            format!("{badge}{} ({})", d.ore_name, d.rarity_text)
+        });
+        let tile_count = if rarest_find.is_some() { 4.0 } else { 3.0 };
+        let w = (ui.available_width() - 8.0 * (tile_count - 1.0)) / tile_count;
         ui.horizontal(|ui| {
             t::stat_tile(ui, "Blocks Obtained", &format!("{done} / {total}"), w - 2.0);
             t::stat_tile(
@@ -1903,6 +2564,9 @@ impl App {
                 &format!("{layer_badges_done} / {}", all_layers.len()),
                 w - 2.0,
             );
+            if let Some(rf) = rarest_find {
+                t::stat_tile(ui, "Rarest Find", &rf, w - 2.0);
+            }
         });
         ui.add_space(12.0);
 
@@ -2295,11 +2959,17 @@ impl App {
                         });
                     ui.add_space(8.0);
                     let prev_auto = self.save.discord_auto_sync;
+                    let prev_notif = self.save.discord_notifications;
                     ui.horizontal_wrapped(|ui| {
                         t::toggle_chip(
                             ui,
                             &mut self.save.discord_auto_sync,
                             "Auto-sync (every 20s)",
+                        );
+                        t::toggle_chip(
+                            ui,
+                            &mut self.save.discord_notifications,
+                            "Desktop notifications",
                         );
                         let can_sync = self.discord_configured() && !self.discord_syncing;
                         if ui
@@ -2320,6 +2990,9 @@ impl App {
                         if self.save.discord_auto_sync {
                             self.discord_next_sync = Instant::now();
                         }
+                    }
+                    if self.save.discord_notifications != prev_notif {
+                        changed = true;
                     }
                     if changed {
                         if reset_cursor {
@@ -2414,6 +3087,41 @@ impl App {
                     if ui.button("Redownload Icons").clicked() {
                         let jobs = Self::icon_jobs(&self.data, &self.save);
                         self.icons.reload_all(&ctx, jobs);
+                    }
+                });
+                ui.add_space(10.0);
+                t::card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    t::section(ui, "Backup & Restore");
+                    ui.label(
+                        RichText::new(
+                            "Export or import your collection, variants, wishlist, Discord drops, and settings.",
+                        )
+                        .size(12.0)
+                        .color(t::muted()),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(!self.picker_open, egui::Button::new("Export Save…"))
+                            .clicked()
+                        {
+                            self.open_export_save_picker(&ctx);
+                        }
+                        if ui
+                            .add_enabled(!self.picker_open, egui::Button::new("Import Save…"))
+                            .clicked()
+                        {
+                            self.open_import_save_picker(&ctx);
+                        }
+                    });
+                    if !self.backup_status.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(&self.backup_status)
+                                .size(12.0)
+                                .color(t::muted()),
+                        );
                     }
                 });
                 ui.add_space(10.0);

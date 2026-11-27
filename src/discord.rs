@@ -1,9 +1,9 @@
-//! Synchronisation automatique de la collection depuis un salon Discord tracker.
+//! Synchronisation automatique de la collection et historique des drops depuis Discord.
 
 use crate::{completion_key, Ore};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io::Write,
     process::{Command, Stdio},
     sync::mpsc::Sender,
@@ -13,6 +13,48 @@ use std::{
 
 const DISCORD_API_BASE: &str = "https://discord.com/api/v10";
 const MAX_HISTORY_PAGES: usize = 100;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+pub enum Variant {
+    #[default]
+    Normal,
+    Ionized,
+    Spectral,
+}
+
+impl Variant {
+    pub fn label(self) -> &'static str {
+        match self {
+            Variant::Normal => "Normal",
+            Variant::Ionized => "Ionized",
+            Variant::Spectral => "Spectral",
+        }
+    }
+
+    pub fn badge(self) -> &'static str {
+        match self {
+            Variant::Normal => "",
+            Variant::Ionized => "⚡ Ionized",
+            Variant::Spectral => "🌌 Spectral",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DiscordDrop {
+    pub message_id: String,
+    pub ore_key: String,
+    pub ore_name: String,
+    pub world: String,
+    pub variant: Variant,
+    pub rarity_value: f64,
+    pub rarity_text: String,
+    pub blocks_mined: Option<u64>,
+    pub event: String,
+    pub loadout: String,
+    pub timestamp: String,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SyncMode {
@@ -38,6 +80,9 @@ pub enum DiscordEvent {
         mode: SyncMode,
         scanned: usize,
         keys: Vec<String>,
+        ionized_keys: Vec<String>,
+        spectral_keys: Vec<String>,
+        drops: Vec<DiscordDrop>,
         newest_message_id: Option<String>,
     },
     Error(String),
@@ -47,6 +92,8 @@ pub enum DiscordEvent {
 struct DiscordMessage {
     id: String,
     #[serde(default)]
+    timestamp: String,
+    #[serde(default)]
     embeds: Vec<DiscordEmbed>,
 }
 
@@ -54,6 +101,16 @@ struct DiscordMessage {
 struct DiscordEmbed {
     title: Option<String>,
     description: Option<String>,
+    #[serde(default)]
+    fields: Vec<DiscordEmbedField>,
+}
+
+#[derive(Deserialize)]
+struct DiscordEmbedField {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    value: String,
 }
 
 #[derive(Deserialize)]
@@ -62,11 +119,34 @@ struct DiscordErrorBody {
     retry_after: Option<f64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ParsedFind {
     pub player: String,
     pub raw_ore: String,
+    pub variant: Variant,
     pub world_hint: Option<String>,
+    pub rarity_text: String,
+    pub rarity_value: Option<f64>,
+    pub blocks_mined: Option<u64>,
+    pub event: String,
+    pub loadout: String,
+}
+
+pub fn send_desktop_notification(title: &str, body: &str) {
+    let title = title.to_owned();
+    let body = body.to_owned();
+    thread::spawn(move || {
+        let _ = Command::new("notify-send")
+            .args([
+                "--app-name=REx Companion",
+                "--icon=applications-games",
+                &title,
+                &body,
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    });
 }
 
 pub fn spawn_sync(
@@ -103,6 +183,9 @@ fn run_sync(
     let player_filter = config.player_name.trim().to_lowercase();
 
     let mut matched_keys: HashSet<String> = HashSet::new();
+    let mut ionized_keys: HashSet<String> = HashSet::new();
+    let mut spectral_keys: HashSet<String> = HashSet::new();
+    let mut drops_by_id: HashMap<String, DiscordDrop> = HashMap::new();
     let mut scanned = 0usize;
     let mut newest_id: Option<String> = None;
 
@@ -115,16 +198,48 @@ fn run_sync(
                 newest_id = Some(msg.id.clone());
             }
             for embed in &msg.embeds {
-                let Some(found) =
-                    parse_embed_find(embed.title.as_deref(), embed.description.as_deref())
-                else {
+                let Some(found) = parse_embed_find(embed) else {
                     continue;
                 };
                 if !player_filter.is_empty() && found.player.to_lowercase() != player_filter {
                     continue;
                 }
-                for key in match_ore_keys(ores, &found.raw_ore, found.world_hint.as_deref()) {
-                    matched_keys.insert(key);
+                let matched_ores =
+                    match_ores(ores, &found.raw_ore, found.world_hint.as_deref());
+                for ore in &matched_ores {
+                    let key = completion_key(&ore.world, &ore.name);
+                    matched_keys.insert(key.clone());
+                    match found.variant {
+                        Variant::Normal => {}
+                        Variant::Ionized => {
+                            ionized_keys.insert(key.clone());
+                        }
+                        Variant::Spectral => {
+                            spectral_keys.insert(key.clone());
+                        }
+                    }
+                }
+                if let Some(first) = matched_ores.first() {
+                    let key = completion_key(&first.world, &first.name);
+                    let rarity_value = found.rarity_value.unwrap_or(first.rarity);
+                    let rarity_text = if found.rarity_text.is_empty() {
+                        format!("1/{:.0}", rarity_value)
+                    } else {
+                        found.rarity_text.clone()
+                    };
+                    drops_by_id.entry(msg.id.clone()).or_insert_with(|| DiscordDrop {
+                        message_id: msg.id.clone(),
+                        ore_key: key,
+                        ore_name: first.name.clone(),
+                        world: first.world.clone(),
+                        variant: found.variant,
+                        rarity_value,
+                        rarity_text,
+                        blocks_mined: found.blocks_mined,
+                        event: found.event.clone(),
+                        loadout: found.loadout.clone(),
+                        timestamp: msg.timestamp.clone(),
+                    });
                 }
             }
         }
@@ -215,10 +330,20 @@ fn run_sync(
 
     let mut keys: Vec<String> = matched_keys.into_iter().collect();
     keys.sort();
+    let mut ionized: Vec<String> = ionized_keys.into_iter().collect();
+    ionized.sort();
+    let mut spectral: Vec<String> = spectral_keys.into_iter().collect();
+    spectral.sort();
+    let mut drops: Vec<DiscordDrop> = drops_by_id.into_values().collect();
+    drops.sort_by(|a, b| snowflake_cmp(&b.message_id, &a.message_id));
+
     let _ = tx.send(DiscordEvent::Finished {
         mode,
         scanned,
         keys,
+        ionized_keys: ionized,
+        spectral_keys: spectral,
+        drops,
         newest_message_id: newest_id,
     });
     ctx.request_repaint();
@@ -319,7 +444,7 @@ fn curl_discord_get(token: &str, url: &str) -> Result<(u16, Vec<u8>), String> {
     Ok((status, body))
 }
 
-fn snowflake_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+pub fn snowflake_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     match (a.parse::<u64>(), b.parse::<u64>()) {
         (Ok(x), Ok(y)) => x.cmp(&y),
         _ => a.len().cmp(&b.len()).then_with(|| a.cmp(b)),
@@ -342,7 +467,61 @@ fn strip_markdown(text: &str) -> String {
         .to_owned()
 }
 
-pub fn parse_embed_find(title: Option<&str>, description: Option<&str>) -> Option<ParsedFind> {
+fn detect_variant(raw_ore: &str) -> Variant {
+    let lower = raw_ore.trim().to_lowercase();
+    if lower.starts_with("an ionized ")
+        || lower.starts_with("a ionized ")
+        || lower.starts_with("ionized ")
+        || lower.contains("(ionized)")
+    {
+        Variant::Ionized
+    } else if lower.starts_with("a spectral ")
+        || lower.starts_with("an spectral ")
+        || lower.starts_with("spectral ")
+        || lower.contains("(spectral)")
+    {
+        Variant::Spectral
+    } else {
+        Variant::Normal
+    }
+}
+
+fn parse_rarity_denominator(value: &str) -> Option<f64> {
+    let clean = strip_markdown(value);
+    let denom = clean
+        .split_once('/')
+        .map(|(_, rhs)| rhs)
+        .unwrap_or(&clean)
+        .trim();
+    let digits: String = denom
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || matches!(c, ',' | '.' | ' '))
+        .collect();
+    digits.replace([',', ' '], "").parse::<f64>().ok()
+}
+
+fn parse_u64_grouped(value: &str) -> Option<u64> {
+    let digits: String = value.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse::<u64>().ok()
+    }
+}
+
+fn parse_embed_find(embed: &DiscordEmbed) -> Option<ParsedFind> {
+    parse_embed_parts(
+        embed.title.as_deref(),
+        embed.description.as_deref(),
+        &embed.fields,
+    )
+}
+
+fn parse_embed_parts(
+    title: Option<&str>,
+    description: Option<&str>,
+    fields: &[DiscordEmbedField],
+) -> Option<ParsedFind> {
     let mut lines: Vec<String> = Vec::new();
     if let Some(t) = title {
         for line in t.lines() {
@@ -361,6 +540,32 @@ pub fn parse_embed_find(title: Option<&str>, description: Option<&str>) -> Optio
         }
     }
 
+    let mut rarity_text = String::new();
+    let mut rarity_value = None;
+    let mut blocks_mined = None;
+    let mut event = String::new();
+    let mut loadout = String::new();
+
+    for f in fields {
+        let name = strip_markdown(&f.name).to_lowercase();
+        let val = strip_markdown(&f.value);
+        if val.is_empty() {
+            continue;
+        }
+        if name.contains("rarity") {
+            rarity_value = parse_rarity_denominator(&val);
+            rarity_text = val;
+        } else if name.contains("blocks mined") || name == "blocks" {
+            blocks_mined = parse_u64_grouped(&val);
+        } else if name.contains("event") {
+            if !val.eq_ignore_ascii_case("none") && val != "—" && val != "-" {
+                event = val;
+            }
+        } else if name.contains("loadout") {
+            loadout = val;
+        }
+    }
+
     for (idx, line) in lines.iter().enumerate() {
         let lower = line.to_lowercase();
         let Some(pos) = lower.find(" has found ") else {
@@ -375,11 +580,18 @@ pub fn parse_embed_find(title: Option<&str>, description: Option<&str>) -> Optio
         if player.is_empty() || raw_ore.is_empty() {
             continue;
         }
+        let variant = detect_variant(&raw_ore);
         let world_hint = lines.get(idx + 1).cloned();
         return Some(ParsedFind {
             player,
             raw_ore,
+            variant,
             world_hint,
+            rarity_text,
+            rarity_value,
+            blocks_mined,
+            event,
+            loadout,
         });
     }
     None
@@ -420,7 +632,7 @@ fn ore_name_candidates(raw_ore: &str) -> Vec<String> {
     candidates
 }
 
-pub fn match_ore_keys(ores: &[Ore], raw_ore: &str, world_hint: Option<&str>) -> Vec<String> {
+fn match_ores<'a>(ores: &'a [Ore], raw_ore: &str, world_hint: Option<&str>) -> Vec<&'a Ore> {
     for candidate in ore_name_candidates(raw_ore) {
         let matches: Vec<&Ore> = ores
             .iter()
@@ -430,36 +642,37 @@ pub fn match_ore_keys(ores: &[Ore], raw_ore: &str, world_hint: Option<&str>) -> 
             continue;
         }
         if let Some(hint) = world_hint.map(str::trim).filter(|s| !s.is_empty()) {
-            let by_world: Vec<String> = dedup_keys(
+            let by_world: Vec<&Ore> = dedup_ores(
                 matches
                     .iter()
-                    .filter(|o| o.world.eq_ignore_ascii_case(hint))
-                    .map(|o| completion_key(&o.world, &o.name)),
+                    .copied()
+                    .filter(|o| o.world.eq_ignore_ascii_case(hint)),
             );
             if !by_world.is_empty() {
                 return by_world;
             }
-            let by_layer: Vec<String> = dedup_keys(
+            let by_layer: Vec<&Ore> = dedup_ores(
                 matches
                     .iter()
-                    .filter(|o| o.layer.eq_ignore_ascii_case(hint))
-                    .map(|o| completion_key(&o.world, &o.name)),
+                    .copied()
+                    .filter(|o| o.layer.eq_ignore_ascii_case(hint)),
             );
             if !by_layer.is_empty() {
                 return by_layer;
             }
         }
-        return dedup_keys(matches.iter().map(|o| completion_key(&o.world, &o.name)));
+        return dedup_ores(matches.into_iter());
     }
     Vec::new()
 }
 
-fn dedup_keys(iter: impl Iterator<Item = String>) -> Vec<String> {
+fn dedup_ores<'a>(iter: impl Iterator<Item = &'a Ore>) -> Vec<&'a Ore> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
-    for k in iter {
-        if seen.insert(k.clone()) {
-            out.push(k);
+    for o in iter {
+        let key = completion_key(&o.world, &o.name);
+        if seen.insert(key) {
+            out.push(o);
         }
     }
     out
@@ -479,26 +692,55 @@ mod tests {
     }
 
     #[test]
-    fn parses_normal_embed() {
-        let parsed = parse_embed_find(
+    fn parses_normal_embed_with_fields() {
+        let fields = vec![
+            DiscordEmbedField {
+                name: "Rarity".into(),
+                value: "1/26,666,666".into(),
+            },
+            DiscordEmbedField {
+                name: "Blocks Mined".into(),
+                value: "1,706,937,343".into(),
+            },
+            DiscordEmbedField {
+                name: "Event".into(),
+                value: "Polaris".into(),
+            },
+            DiscordEmbedField {
+                name: "Loadout".into(),
+                value: "Benthic Bloom, Deconstructor, SGR_A-Catalyst".into(),
+            },
+        ];
+        let parsed = parse_embed_parts(
             Some("**gregosinges** has found **Vlasovale**"),
             Some("Lucernia"),
+            &fields,
         )
         .unwrap();
         assert_eq!(parsed.player, "gregosinges");
         assert_eq!(parsed.raw_ore, "Vlasovale");
+        assert_eq!(parsed.variant, Variant::Normal);
         assert_eq!(parsed.world_hint.as_deref(), Some("Lucernia"));
+        assert_eq!(parsed.rarity_value, Some(26_666_666.0));
+        assert_eq!(parsed.blocks_mined, Some(1_706_937_343));
+        assert_eq!(parsed.event, "Polaris");
+        assert_eq!(
+            parsed.loadout,
+            "Benthic Bloom, Deconstructor, SGR_A-Catalyst"
+        );
     }
 
     #[test]
     fn parses_ionized_embed_in_description() {
-        let parsed = parse_embed_find(
+        let parsed = parse_embed_parts(
             None,
             Some("### **gregosinges** has found an ionized **Lucifyx**\nAesteria"),
+            &[],
         )
         .unwrap();
         assert_eq!(parsed.player, "gregosinges");
         assert_eq!(parsed.raw_ore, "an ionized Lucifyx");
+        assert_eq!(parsed.variant, Variant::Ionized);
         assert_eq!(parsed.world_hint.as_deref(), Some("Aesteria"));
     }
 
@@ -510,17 +752,24 @@ mod tests {
             ore("Lucifyx", "World 1", "Layer 1"),
             ore("Prismarine", "World 2", "Abyss"),
         ];
+        let keys = |raw: &str, hint: Option<&str>| -> Vec<String> {
+            match_ores(&ores, raw, hint)
+                .into_iter()
+                .map(|o| completion_key(&o.world, &o.name))
+                .collect()
+        };
         assert_eq!(
-            match_ore_keys(&ores, "Vlasovale", Some("Lucernia")),
+            keys("Vlasovale", Some("Lucernia")),
             vec!["lucernia::vlasovale"]
         );
         assert_eq!(
-            match_ore_keys(&ores, "an ionized Lucifyx", Some("Aesteria")),
+            keys("an ionized Lucifyx", Some("Aesteria")),
             vec!["aesteria::lucifyx"]
         );
         assert_eq!(
-            match_ore_keys(&ores, "a spectral Prismarine", Some("World 2")),
+            keys("a spectral Prismarine", Some("World 2")),
             vec!["world 2::prismarine"]
         );
+        assert_eq!(detect_variant("a spectral Prismarine"), Variant::Spectral);
     }
 }

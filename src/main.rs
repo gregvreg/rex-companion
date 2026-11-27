@@ -63,6 +63,9 @@ struct Save {
     bytes: u64,
     records: HashMap<String, u64>,
     completed: HashSet<String>,
+    completed_ionized: HashSet<String>,
+    completed_spectral: HashSet<String>,
+    wishlist: Vec<String>,
     wiki_pages: HashMap<String, String>,
     custom_images: HashMap<String, String>,
     encyclopedia_search: String,
@@ -79,12 +82,16 @@ struct Save {
     discord_channel_id: String,
     discord_player_name: String,
     discord_auto_sync: bool,
+    discord_notifications: bool,
     discord_last_message_id: String,
+    discord_drops: Vec<discord::DiscordDrop>,
+    max_blocks_mined: u64,
 }
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
     Encyclopedia,
     Completionist,
+    Tracker,
     Profile,
     Games,
     Settings,
@@ -98,6 +105,8 @@ enum ShareAction {
 enum PickerKind {
     Avatar,
     Workbook,
+    ExportSave,
+    ImportSave,
 }
 struct App {
     data: GameData,
@@ -169,6 +178,13 @@ struct App {
     discord_error: bool,
     discord_show_token: bool,
     discord_next_sync: Instant,
+    rng_ore_search: String,
+    rng_selected_ore: usize,
+    rng_variant: discord::Variant,
+    rng_blocks_input: String,
+    rng_luck_input: String,
+    drop_search: String,
+    backup_status: String,
 }
 
 struct DecodedImageFrame {
@@ -1267,6 +1283,13 @@ impl App {
             discord_error: false,
             discord_show_token: false,
             discord_next_sync: Instant::now(),
+            rng_ore_search: String::new(),
+            rng_selected_ore: 0,
+            rng_variant: discord::Variant::Normal,
+            rng_blocks_input: "10000000".into(),
+            rng_luck_input: "1".into(),
+            drop_search: String::new(),
+            backup_status: String::new(),
         };
         if !a.save.profile_avatar.is_empty() && !a.save.profile_avatar.starts_with("ore:") {
             let src = a.save.profile_avatar.clone();
@@ -1279,6 +1302,12 @@ impl App {
         if let Ok(b) = serde_json::to_vec_pretty(&self.save) {
             let _ = fs::write(&self.save_path, b);
         }
+    }
+    fn rarest_discord_drop(&self) -> Option<&discord::DiscordDrop> {
+        self.save
+            .discord_drops
+            .iter()
+            .max_by(|a, b| a.rarity_value.total_cmp(&b.rarity_value))
     }
     fn discord_configured(&self) -> bool {
         !self.save.discord_bot_token.trim().is_empty()
@@ -1319,18 +1348,66 @@ impl App {
                     mode,
                     scanned,
                     keys,
+                    ionized_keys,
+                    spectral_keys,
+                    drops,
                     newest_message_id,
                 } => {
                     self.discord_syncing = false;
                     self.discord_error = false;
                     self.discord_next_sync = Instant::now() + Duration::from_secs(20);
                     let mut added = 0usize;
+                    let mut new_labels: Vec<String> = Vec::new();
                     for key in keys {
-                        if self.save.completed.insert(key) {
+                        if self.save.completed.insert(key.clone()) {
                             added += 1;
+                            if let Some((_, name)) = key.split_once("::") {
+                                new_labels.push(name.to_owned());
+                            }
                         }
                     }
-                    let mut changed = added > 0;
+                    let mut added_variants = 0usize;
+                    for key in ionized_keys {
+                        if self.save.completed_ionized.insert(key.clone()) {
+                            added_variants += 1;
+                            if let Some((_, name)) = key.split_once("::") {
+                                new_labels.push(format!("⚡ Ionized {name}"));
+                            }
+                        }
+                    }
+                    for key in spectral_keys {
+                        if self.save.completed_spectral.insert(key.clone()) {
+                            added_variants += 1;
+                            if let Some((_, name)) = key.split_once("::") {
+                                new_labels.push(format!("🌌 Spectral {name}"));
+                            }
+                        }
+                    }
+                    let existing_ids: HashSet<String> = self
+                        .save
+                        .discord_drops
+                        .iter()
+                        .map(|d| d.message_id.clone())
+                        .collect();
+                    let mut added_drops = 0usize;
+                    for drop in drops {
+                        if let Some(bm) = drop.blocks_mined {
+                            if bm > self.save.max_blocks_mined {
+                                self.save.max_blocks_mined = bm;
+                            }
+                        }
+                        if !existing_ids.contains(&drop.message_id) {
+                            self.save.discord_drops.push(drop);
+                            added_drops += 1;
+                        }
+                    }
+                    if added_drops > 0 {
+                        self.save
+                            .discord_drops
+                            .sort_by(|a, b| discord::snowflake_cmp(&b.message_id, &a.message_id));
+                        self.save.discord_drops.truncate(500);
+                    }
+                    let mut changed = added > 0 || added_variants > 0 || added_drops > 0;
                     if let Some(newest) = newest_message_id {
                         if self.save.discord_last_message_id != newest {
                             self.save.discord_last_message_id = newest;
@@ -1340,22 +1417,39 @@ impl App {
                     if changed {
                         self.persist();
                     }
-                    self.discord_status = match (mode, added) {
-                        (discord::SyncMode::FullHistory, 0) => {
+                    if mode == discord::SyncMode::Incremental
+                        && self.save.discord_notifications
+                        && !new_labels.is_empty()
+                    {
+                        let preview: String = new_labels
+                            .iter()
+                            .take(4)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let body = if new_labels.len() > 4 {
+                            format!("{preview} (+{} more)", new_labels.len() - 4)
+                        } else {
+                            preview
+                        };
+                        discord::send_desktop_notification("New block unlocked!", &body);
+                    }
+                    self.discord_status = match (mode, added, added_variants) {
+                        (discord::SyncMode::FullHistory, 0, 0) => {
                             format!("History synced · {scanned} messages scanned, already up to date")
                         }
-                        (discord::SyncMode::FullHistory, n) => {
-                            format!("History synced · +{n} new blocks ({scanned} messages scanned)")
+                        (discord::SyncMode::FullHistory, n, v) => {
+                            format!("History synced · +{n} blocks, +{v} variants ({scanned} scanned)")
                         }
-                        (discord::SyncMode::Incremental, 0) => {
+                        (discord::SyncMode::Incremental, 0, 0) => {
                             if scanned == 0 {
                                 "Synced · no new messages".into()
                             } else {
                                 format!("Synced · {scanned} new messages, already up to date")
                             }
                         }
-                        (discord::SyncMode::Incremental, n) => {
-                            format!("Synced · +{n} new blocks ({scanned} new messages)")
+                        (discord::SyncMode::Incremental, n, v) => {
+                            format!("Synced · +{n} blocks, +{v} variants ({scanned} new)")
                         }
                     };
                 }
@@ -1493,7 +1587,65 @@ impl App {
                     PickerKind::Workbook => {
                         self.load_workbook_from(ctx, PathBuf::from(path));
                     }
+                    PickerKind::ExportSave => {
+                        self.export_save_to(Path::new(&path));
+                    }
+                    PickerKind::ImportSave => {
+                        self.import_save_from(ctx, Path::new(&path));
+                    }
                 }
+            }
+        }
+    }
+    fn export_save_to(&mut self, path: &Path) {
+        match serde_json::to_vec_pretty(&self.save) {
+            Ok(bytes) => match fs::write(path, bytes) {
+                Ok(()) => {
+                    self.backup_status = format!("Save exported to {}", path.display());
+                }
+                Err(e) => {
+                    self.backup_status = format!("Export failed: {e}");
+                }
+            },
+            Err(e) => {
+                self.backup_status = format!("Export serialization failed: {e}");
+            }
+        }
+    }
+    fn import_save_from(&mut self, ctx: &egui::Context, path: &Path) {
+        match fs::read(path) {
+            Ok(bytes) => match serde_json::from_slice::<Save>(&bytes) {
+                Ok(loaded) => {
+                    self.save = loaded;
+                    theme::set_app_theme(&self.save.app_theme);
+                    theme::apply(ctx);
+                    self.profile_name_input = if self.save.profile_name.is_empty() {
+                        "Explorer".to_owned()
+                    } else {
+                        self.save.profile_name.clone()
+                    };
+                    self.profile_avatar_input = self.save.profile_avatar.clone();
+                    if !self.save.profile_avatar.is_empty()
+                        && !self.save.profile_avatar.starts_with("ore:")
+                    {
+                        let src = self.save.profile_avatar.clone();
+                        self.load_avatar(ctx, &src);
+                    } else {
+                        self.avatar_texture = None;
+                    }
+                    self.persist();
+                    self.backup_status = format!(
+                        "Save imported ({} blocks, {} drops).",
+                        self.save.completed.len(),
+                        self.save.discord_drops.len()
+                    );
+                }
+                Err(e) => {
+                    self.backup_status = format!("Invalid save file: {e}");
+                }
+            },
+            Err(e) => {
+                self.backup_status = format!("Could not read file: {e}");
             }
         }
     }
@@ -1504,6 +1656,8 @@ impl App {
             "Choose a profile picture",
             "Images | *.png *.jpg *.jpeg *.webp *.gif",
             "*.png *.jpg *.jpeg *.webp *.gif|Images",
+            false,
+            None,
         );
     }
     fn open_workbook_picker(&mut self, ctx: &egui::Context) {
@@ -1513,8 +1667,33 @@ impl App {
             "Choose an Excel workbook (.xlsx)",
             "Excel Workbooks | *.xlsx",
             "*.xlsx|Excel Workbooks",
+            false,
+            None,
         );
     }
+    fn open_export_save_picker(&mut self, ctx: &egui::Context) {
+        self.open_file_picker(
+            ctx,
+            PickerKind::ExportSave,
+            "Export REx Companion save",
+            "JSON Files | *.json",
+            "*.json|JSON Files",
+            true,
+            Some("rex-companion-save.json"),
+        );
+    }
+    fn open_import_save_picker(&mut self, ctx: &egui::Context) {
+        self.open_file_picker(
+            ctx,
+            PickerKind::ImportSave,
+            "Import REx Companion save",
+            "JSON Files | *.json",
+            "*.json|JSON Files",
+            false,
+            None,
+        );
+    }
+    #[allow(clippy::too_many_arguments)]
     fn open_file_picker(
         &mut self,
         ctx: &egui::Context,
@@ -1522,6 +1701,8 @@ impl App {
         title: &'static str,
         zenity_filter: &'static str,
         kdialog_filter: &'static str,
+        save_dialog: bool,
+        default_name: Option<&'static str>,
     ) {
         if self.picker_open {
             return;
@@ -1532,8 +1713,20 @@ impl App {
         std::thread::spawn(move || {
             let title_arg = format!("--title={title}");
             let filter_arg = format!("--file-filter={zenity_filter}");
+            let mut zenity_args = vec![
+                "--file-selection".to_owned(),
+                title_arg,
+                filter_arg,
+            ];
+            if save_dialog {
+                zenity_args.push("--save".to_owned());
+                zenity_args.push("--confirm-overwrite".to_owned());
+                if let Some(name) = default_name {
+                    zenity_args.push(format!("--filename={name}"));
+                }
+            }
             let zenity = std::process::Command::new("zenity")
-                .args(["--file-selection", &title_arg, &filter_arg])
+                .args(&zenity_args)
                 .output();
             let picked = match zenity {
                 Ok(out) if out.status.success() => {
@@ -1545,8 +1738,18 @@ impl App {
                         .unwrap_or_else(|| PathBuf::from("."))
                         .display()
                         .to_string();
+                    let kdialog_mode = if save_dialog {
+                        "--getsavefilename"
+                    } else {
+                        "--getopenfilename"
+                    };
+                    let start = if let Some(name) = default_name {
+                        format!("{home}/{name}")
+                    } else {
+                        home
+                    };
                     std::process::Command::new("kdialog")
-                        .args(["--getopenfilename", &home, kdialog_filter])
+                        .args([kdialog_mode, &start, kdialog_filter])
                         .output()
                         .ok()
                         .filter(|o| o.status.success())
@@ -1561,6 +1764,18 @@ impl App {
             ctx.request_repaint();
         });
     }
+}
+
+fn format_u64_grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 impl eframe::App for App {

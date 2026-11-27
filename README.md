@@ -30,19 +30,32 @@ Built with **Rust** and **egui** — comes with a bundled block spreadsheet so i
 
 | | |
 | --- | --- |
-| 📚 **Encyclopedia** | Browse, search, and filter every block by world, rarity tier, and event. Rarity sorting keeps tiers cleanly grouped. |
-| ✅ **Collection & Badges** | Track your completion across worlds and layers, unlock progression badges, and generate shareable profile cards. |
-| 🤖 **Discord Auto-Sync** | Connect a read-only Discord bot to your tracker channel to automatically check off mined blocks (including **Ionized** and **Spectral** variants) in real time or from full channel history. |
-| 🖼️ **Wiki Art & Custom Themes** | Automatically fetches block icons and artwork (including animated GIFs) from the Fandom wiki, supports custom image URLs, and includes multiple app themes. |
-| 🎮 **Higher or Lower** | Test your rarity knowledge with a fast Higher or Lower mini-game and track your best streak. |
+| 📚 **Encyclopedia** | Browse, search, and filter every block by world, rarity tier, and event. Supports keyboard shortcuts (`/` search, `↑`/`↓` navigate, `Space` toggle obtained). |
+| ✅ **Collection, Variants & Wishlist** | Track completion across worlds and layers, unlock **⚡ Ionized** & **🌌 Spectral** variant badges, pin **★ Hunting Targets**, and see **Best Layers to Hunt** recommendations. |
+| 🤖 **Discord Auto-Sync & Notifications** | Connect a read-only Discord bot to your tracker channel to automatically check off mined blocks & variants, record full drop history, and get Linux desktop notifications (`notify-send`). |
+| 📊 **Drops & RNG Calculator** | View your real Discord drop feed, Rarest Find, and Blocks Mined stats — plus a built-in **Dry / RNG Calculator** with 50% / 90% / 99% milestones. |
+| 🪪 **Profile & Badges** | Unlock world/layer badges, customize your avatar & app theme, and export shareable profile cards. |
+| 🎮 **Higher or Lower** | Test your rarity knowledge and track your best streak. |
 
-All filters, collection progress, custom artwork links, Discord tracker settings, and records are saved locally and restored on launch.
+All progress, variants, wishlist, Discord drop history, custom artwork links, and settings are saved locally and can be exported/imported via **Settings → Backup & Restore**.
 
 ---
 
 ## 🚀 Installation
 
-### 1. Install system dependencies
+### Option A — Download a prebuilt release (no Rust required)
+
+Download the latest `rex-companion-v*-linux-x86_64.tar.gz` from the **[GitHub Releases](https://github.com/gregvreg/rex-companion/releases)** page, extract it, and run:
+
+```bash
+tar -xzf rex-companion-*-linux-x86_64.tar.gz
+cd rex-companion-*-linux-x86_64
+./rex-companion
+```
+
+### Option B — Build from source
+
+#### 1. Install system dependencies
 
 <details>
 <summary><b>Arch Linux / EndeavourOS / CachyOS</b></summary>
@@ -73,9 +86,9 @@ sudo dnf install gcc pkgconf-pkg-config libxkbcommon-devel wayland-devel libX11-
 
 </details>
 
-> **Optional:** Install `zenity` (GTK) or `kdialog` (KDE) for the native file picker when choosing custom `.xlsx` workbooks or profile avatars.
+> **Optional:** Install `zenity` (GTK) or `kdialog` (KDE) for native file dialogs, and `libnotify` (`notify-send`) for desktop drop notifications.
 
-### 2. Clone & install
+#### 2. Clone & install
 
 ```bash
 git clone https://github.com/gregvreg/rex-companion.git
