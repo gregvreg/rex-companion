@@ -33,11 +33,13 @@ else
 fi
 
 ICON_DIR="$HOME/.local/share/icons/hicolor/256x256/apps"
-ICON_NAME="applications-games"
+PIXMAPS_DIR="$HOME/.local/share/pixmaps"
+ICON_PATH="applications-games"
 if [[ -f "$ROOT/assets/icon.png" ]]; then
-  mkdir -p "$ICON_DIR"
+  mkdir -p "$ICON_DIR" "$PIXMAPS_DIR"
   install -m644 "$ROOT/assets/icon.png" "$ICON_DIR/rex-companion.png"
-  ICON_NAME="rex-companion"
+  install -m644 "$ROOT/assets/icon.png" "$PIXMAPS_DIR/rex-companion.png"
+  ICON_PATH="$ICON_DIR/rex-companion.png"
 fi
 
 cat > "$APP_DIR/rex-companion.desktop" <<EOF
@@ -46,10 +48,18 @@ Type=Application
 Name=REx: Reincarnated Companion
 Comment=Desktop companion for exploring, collecting, and tracking REx: Reincarnated blocks
 Exec=$BIN_DIR/rex-companion
-Icon=$ICON_NAME
+Icon=$ICON_PATH
+StartupWMClass=rex-companion
 Terminal=false
 Categories=Game;Utility;
 EOF
+
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
+fi
 
 echo "Installed binary to $BIN_DIR/rex-companion"
 echo "Desktop entry created at $APP_DIR/rex-companion.desktop"

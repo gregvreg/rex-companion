@@ -67,6 +67,9 @@ struct CompletionEntry {
     rarity: f64,
     tier: String,
 }
+fn default_true() -> bool {
+    true
+}
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 struct Save {
@@ -89,9 +92,12 @@ struct Save {
     profile_name: String,
     profile_avatar: String,
     profile_theme: String,
+    #[serde(default = "default_true")]
+    show_profile_rarest_periods: bool,
     app_theme: String,
     app_font: String,
     image_mode: String,
+    enc_split: f32,
     favorite_ores: Vec<String>,
     discord_bot_token: String,
     discord_channel_id: String,
@@ -104,12 +110,45 @@ struct Save {
 }
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
+    Home,
     Encyclopedia,
     Completionist,
     Tracker,
     Profile,
     Games,
     Settings,
+}
+#[derive(PartialEq, Clone, Copy)]
+enum MiniGame {
+    Higher,
+    Memory,
+}
+#[derive(PartialEq, Clone, Copy)]
+enum MemoryDifficulty {
+    Easy,
+    Medium,
+    Hard,
+}
+impl MemoryDifficulty {
+    fn grid(self) -> (usize, usize) {
+        match self {
+            Self::Easy => (4, 3),   // 12 cards (6 pairs)
+            Self::Medium => (4, 4), // 16 cards (8 pairs)
+            Self::Hard => (6, 4),   // 24 cards (12 pairs)
+        }
+    }
+    fn record_key(self) -> &'static str {
+        match self {
+            Self::Easy => "memory_easy",
+            Self::Medium => "memory_medium",
+            Self::Hard => "memory_hard",
+        }
+    }
+}
+#[derive(Clone)]
+struct MemoryCard {
+    ore_idx: usize,
+    matched: bool,
 }
 #[derive(PartialEq, Clone, Copy)]
 enum ShareAction {
@@ -140,7 +179,16 @@ struct App {
     left: usize,
     right: usize,
     revealed: bool,
+    minigame: MiniGame,
+    memory_diff: MemoryDifficulty,
+    memory_cards: Vec<MemoryCard>,
+    memory_flipped: Vec<usize>,
+    memory_hide_at: Option<Instant>,
+    memory_moves: u64,
+    memory_started: Option<Instant>,
+    memory_finished_secs: Option<u64>,
     confirm_records: bool,
+    logo_texture: Option<egui::TextureHandle>,
     image_tx: Sender<(String, String, String, Result<Vec<u8>, String>)>,
     image_rx: Receiver<(String, String, String, Result<Vec<u8>, String>)>,
     decoded_tx: Sender<(
@@ -1308,12 +1356,16 @@ impl App {
         } else {
             save.profile_name.clone()
         };
+        if !(0.22..=0.65).contains(&save.enc_split) {
+            save.enc_split = 0.38;
+        }
+        let logo_texture = load_logo_texture(ctx);
         let profile_avatar_input = save.profile_avatar.clone();
         let mut a = Self {
             data,
             save,
             save_path: sp,
-            page: Page::Encyclopedia,
+            page: Page::Home,
             selected: 0,
             search,
             world,
@@ -1325,7 +1377,16 @@ impl App {
             left: 0,
             right: n.saturating_sub(1),
             revealed: false,
+            minigame: MiniGame::Higher,
+            memory_diff: MemoryDifficulty::Easy,
+            memory_cards: Vec::new(),
+            memory_flipped: Vec::new(),
+            memory_hide_at: None,
+            memory_moves: 0,
+            memory_started: None,
+            memory_finished_secs: None,
             confirm_records: false,
+            logo_texture,
             image_tx,
             image_rx,
             decoded_tx,
@@ -1382,8 +1443,99 @@ impl App {
             let src = a.save.profile_avatar.clone();
             a.load_avatar(ctx, &src);
         }
+        a.start_memory_game();
         a.persist();
         a
+    }
+    fn start_memory_game(&mut self) {
+        let (cols, rows) = self.memory_diff.grid();
+        let pairs = (cols * rows) / 2;
+        let mut unique_indices: Vec<usize> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for (i, o) in self.data.ores.iter().enumerate() {
+            if seen.insert(o.name.to_lowercase()) {
+                unique_indices.push(i);
+            }
+        }
+        let mut rng = rand::thread_rng();
+        // Fisher-Yates shuffle
+        for i in (1..unique_indices.len()).rev() {
+            let j = rng.gen_range(0..=i);
+            unique_indices.swap(i, j);
+        }
+        let mut deck: Vec<MemoryCard> = Vec::with_capacity(pairs * 2);
+        for &ore_idx in unique_indices.iter().take(pairs) {
+            deck.push(MemoryCard {
+                ore_idx,
+                matched: false,
+            });
+            deck.push(MemoryCard {
+                ore_idx,
+                matched: false,
+            });
+        }
+        for i in (1..deck.len()).rev() {
+            let j = rng.gen_range(0..=i);
+            deck.swap(i, j);
+        }
+        self.memory_cards = deck;
+        self.memory_flipped.clear();
+        self.memory_hide_at = None;
+        self.memory_moves = 0;
+        self.memory_started = None;
+        self.memory_finished_secs = None;
+    }
+    fn rarest_drop_periods(
+        &self,
+    ) -> (
+        Option<&discord::DiscordDrop>,
+        Option<&discord::DiscordDrop>,
+        Option<&discord::DiscordDrop>,
+        Option<&discord::DiscordDrop>,
+    ) {
+        let now_days = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| (d.as_secs() / 86_400) as i64)
+            .unwrap_or(0);
+        let (now_y, now_m, now_d) = civil_from_days(now_days);
+
+        let mut today: Option<&discord::DiscordDrop> = None;
+        let mut week: Option<&discord::DiscordDrop> = None;
+        let mut month: Option<&discord::DiscordDrop> = None;
+        let mut year: Option<&discord::DiscordDrop> = None;
+
+        fn update_max<'a>(
+            slot: &mut Option<&'a discord::DiscordDrop>,
+            cand: &'a discord::DiscordDrop,
+        ) {
+            if slot
+                .as_ref()
+                .map_or(true, |cur| cand.rarity_value > cur.rarity_value)
+            {
+                *slot = Some(cand);
+            }
+        }
+
+        for drop in &self.save.discord_drops {
+            let Some((y, m, d)) = parse_iso_ymd(&drop.timestamp) else {
+                continue;
+            };
+            let drop_days = days_from_civil(y, m, d);
+            let age_days = now_days - drop_days;
+            if y == now_y && m == now_m && d == now_d {
+                update_max(&mut today, drop);
+            }
+            if (0..=6).contains(&age_days) {
+                update_max(&mut week, drop);
+            }
+            if y == now_y && m == now_m {
+                update_max(&mut month, drop);
+            }
+            if y == now_y {
+                update_max(&mut year, drop);
+            }
+        }
+        (today, week, month, year)
     }
     fn check_for_updates(&mut self, ctx: &egui::Context) {
         if self.update_busy {
@@ -2342,6 +2494,7 @@ fn main() {
         return;
     }
     let mut viewport = egui::ViewportBuilder::default()
+        .with_app_id("rex-companion")
         .with_inner_size([1180., 760.])
         .with_min_inner_size([900., 600.]);
     if let Some(icon) = load_app_icon() {
@@ -2361,13 +2514,57 @@ fn main() {
     );
 }
 
+const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
+
 fn load_app_icon() -> Option<egui::IconData> {
-    const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
-    let img = image::load_from_memory(ICON_PNG).ok()?.into_rgba8();
+    let img = image::load_from_memory(APP_ICON_PNG).ok()?.into_rgba8();
     let (width, height) = img.dimensions();
     Some(egui::IconData {
         rgba: img.into_raw(),
         width,
         height,
     })
+}
+
+fn load_logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let img = image::load_from_memory(APP_ICON_PNG).ok()?.into_rgba8();
+    let (w, h) = img.dimensions();
+    let color = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
+    Some(ctx.load_texture("app-logo", color, egui::TextureOptions::LINEAR))
+}
+
+fn parse_iso_ymd(iso: &str) -> Option<(i32, u32, u32)> {
+    let s = iso.trim();
+    if s.len() < 10 {
+        return None;
+    }
+    let y = s.get(0..4)?.parse::<i32>().ok()?;
+    let m = s.get(5..7)?.parse::<u32>().ok()?;
+    let d = s.get(8..10)?.parse::<u32>().ok()?;
+    Some((y, m, d))
+}
+
+fn civil_from_days(z: i64) -> (i32, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    (y as i32, m as u32, d as u32)
+}
+
+fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
+    let y = y as i64 - if m <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m = m as u64;
+    let d = d as u64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
 }

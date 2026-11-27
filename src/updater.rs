@@ -258,6 +258,48 @@ fn download_and_apply(info: &ReleaseInfo) -> Result<String, String> {
             }
         }
 
+        // Update desktop icon & .desktop entry on Linux (Arch/Wayland/X11)
+        if let Some(icon_src) = find_file_named(&extract_dir, "icon.png") {
+            if let Some(data_home) = dirs::data_dir() {
+                let hicolor_apps = data_home.join("icons/hicolor/256x256/apps");
+                let pixmaps = data_home.join("pixmaps");
+                let _ = fs::create_dir_all(&hicolor_apps);
+                let _ = fs::create_dir_all(&pixmaps);
+                let icon_dest = hicolor_apps.join("rex-companion.png");
+                let _ = fs::copy(&icon_src, &icon_dest);
+                let _ = fs::copy(&icon_src, pixmaps.join("rex-companion.png"));
+
+                let desktop_file = data_home.join("applications/rex-companion.desktop");
+                if let Ok(content) = fs::read_to_string(&desktop_file) {
+                    let mut lines: Vec<String> = Vec::new();
+                    let mut has_wmclass = false;
+                    for line in content.lines() {
+                        if line.starts_with("Icon=") {
+                            lines.push(format!("Icon={}", icon_dest.display()));
+                        } else {
+                            if line.starts_with("StartupWMClass=") {
+                                has_wmclass = true;
+                            }
+                            lines.push(line.to_owned());
+                        }
+                    }
+                    if !has_wmclass {
+                        lines.push("StartupWMClass=rex-companion".to_owned());
+                    }
+                    let _ = fs::write(&desktop_file, format!("{}\n", lines.join("\n")));
+                }
+
+                let hicolor_root = data_home.join("icons/hicolor");
+                let _ = Command::new("gtk-update-icon-cache")
+                    .args(["-f", "-t", &hicolor_root.display().to_string()])
+                    .status();
+                let apps_dir = data_home.join("applications");
+                let _ = Command::new("update-desktop-database")
+                    .arg(&apps_dir)
+                    .status();
+            }
+        }
+
         let target_exe = std::env::current_exe()
             .map_err(|e| format!("Could not locate current executable: {e}"))?;
         let staged = target_exe.with_extension("new");

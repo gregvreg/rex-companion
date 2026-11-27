@@ -8,12 +8,13 @@ use eframe::egui::{
     RichText, ScrollArea, Sense, Stroke, Ui, Vec2,
 };
 
-const PAGES: [(Page, &str); 6] = [
+const PAGES: [(Page, &str); 7] = [
+    (Page::Home, "Home"),
     (Page::Encyclopedia, "Encyclopedia"),
     (Page::Completionist, "Collection"),
     (Page::Tracker, "Tracker"),
     (Page::Profile, "Profile & Badges"),
-    (Page::Games, "Higher or Lower"),
+    (Page::Games, "Minigames"),
     (Page::Settings, "Settings"),
 ];
 
@@ -155,18 +156,25 @@ impl App {
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
                     ui.add_space(4.0);
+                    if let Some(logo) = &self.logo_texture {
+                        ui.add(egui::Image::new(logo).fit_to_exact_size(Vec2::splat(30.0)));
+                    }
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         ui.label(
                             RichText::new("REx Companion")
-                                .size(16.0)
+                                .size(15.5)
                                 .strong()
                                 .color(t::text()),
                         );
-                        ui.label(RichText::new("Reincarnated").size(12.0).color(t::muted()));
+                        ui.label(
+                            RichText::new(format!("v{}", updater::CURRENT_VERSION))
+                                .size(11.5)
+                                .color(t::muted()),
+                        );
                     });
                 });
-                ui.add_space(24.0);
+                ui.add_space(22.0);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for (page, label) in PAGES {
                     if nav_item(ui, self.page == page, label).clicked() {
@@ -246,9 +254,10 @@ impl App {
             .frame(
                 Frame::new()
                     .fill(t::bg())
-                    .inner_margin(Margin::symmetric(28, 22)),
+                    .inner_margin(Margin::symmetric(24, 20)),
             )
             .show(ctx, |ui| match self.page {
+                Page::Home => self.home(ui),
                 Page::Encyclopedia => self.encyclopedia(ui),
                 Page::Completionist => self.completionist(ui),
                 Page::Tracker => self.tracker(ui),
@@ -630,6 +639,212 @@ impl App {
     }
 
     // ------------------------------------------------------------------
+    // Home Screen
+    // ------------------------------------------------------------------
+
+    fn home(&mut self, ui: &mut Ui) {
+        let (done, total) = progress(&self.data.ores, &self.save.completed, None, None);
+        let pct = (ratio(done, total) * 100.0).round() as usize;
+
+        ScrollArea::vertical()
+            .id_salt("home-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                // Hero card with large app logo + REx Companion title
+                t::card().inner_margin(Margin::same(22)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        if let Some(logo) = &self.logo_texture {
+                            ui.add(egui::Image::new(logo).fit_to_exact_size(Vec2::splat(84.0)));
+                            ui.add_space(16.0);
+                        }
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("REx Companion")
+                                    .size(28.0)
+                                    .strong()
+                                    .color(t::text()),
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "REx: Reincarnated Desktop Companion  ·  v{}",
+                                    updater::CURRENT_VERSION
+                                ))
+                                .size(13.5)
+                                .color(t::muted()),
+                            );
+                            ui.add_space(8.0);
+                            ui.label(
+                                RichText::new(format!(
+                                    "Collection progress: {done} / {total} blocks ({pct}%)  ·  {} tracked drops",
+                                    self.save.discord_drops.len()
+                                ))
+                                .size(12.5)
+                                .color(t::text().gamma_multiply(0.9)),
+                            );
+                            ui.add_space(4.0);
+                            t::progress_bar(ui, ratio(done, total), t::accent());
+                        });
+                    });
+                });
+
+                ui.add_space(14.0);
+                t::section(ui, "Quick Shortcuts");
+                let shortcuts: [(Page, &str, &str); 6] = [
+                    (
+                        Page::Encyclopedia,
+                        "Encyclopedia",
+                        "Browse & filter every ore, rarity & event",
+                    ),
+                    (
+                        Page::Completionist,
+                        "Collection",
+                        "Track progress by world, layer & Cave Exclusive",
+                    ),
+                    (
+                        Page::Tracker,
+                        "Tracker",
+                        "View synced Discord drop cards & stats",
+                    ),
+                    (
+                        Page::Profile,
+                        "Profile & Badges",
+                        "Customize profile card, badges & rarest periods",
+                    ),
+                    (
+                        Page::Games,
+                        "Minigames",
+                        "Play Higher or Lower & Memory Match",
+                    ),
+                    (
+                        Page::Settings,
+                        "Settings",
+                        "Themes, fonts, Discord bot, workbook & updates",
+                    ),
+                ];
+                let avail_w = ui.available_width();
+                let (cols, card_w) = grid(avail_w, 220.0, 10.0);
+                for chunk in shortcuts.chunks(cols) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        for &(target, title, desc) in chunk {
+                            let resp = t::card()
+                                .inner_margin(Margin::symmetric(14, 12))
+                                .show(ui, |ui| {
+                                    ui.set_width((card_w - 30.0).max(120.0));
+                                    ui.vertical(|ui| {
+                                        ui.label(
+                                            RichText::new(title)
+                                                .size(14.5)
+                                                .strong()
+                                                .color(t::text()),
+                                        );
+                                        ui.add_space(2.0);
+                                        ui.label(
+                                            RichText::new(desc).size(12.0).color(t::muted()),
+                                        );
+                                    });
+                                })
+                                .response
+                                .interact(Sense::click())
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if resp.hovered() {
+                                ui.painter().rect_stroke(
+                                    resp.rect,
+                                    CornerRadius::same(10),
+                                    Stroke::new(1.2f32, t::accent().gamma_multiply(0.7)),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            if resp.clicked() {
+                                self.page = target;
+                                self.note.clear();
+                            }
+                        }
+                    });
+                    ui.add_space(8.0);
+                }
+
+                ui.add_space(8.0);
+                // Release Logs
+                t::card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    t::section(ui, "Release Logs");
+                    let logs: [(&str, &[&str]); 4] = [
+                        (
+                            "v1.4.0",
+                            &[
+                                "New Home screen with large logo, quick shortcuts, release logs & credits.",
+                                "New Memory Match minigame (Easy / Medium / Hard) under Minigames, with static ore icons always visible.",
+                                "Responsive layer grid in Collection (no horizontal overflow) & resizable Encyclopedia split with larger artwork.",
+                                "Profile Rarest Ore Today / This Week / This Month / This Year (toggleable in Edit Profile).",
+                                "Fixed Arch Linux / Wayland app icon matching (app_id + absolute icon path).",
+                            ],
+                        ),
+                        (
+                            "v1.3.1",
+                            &[
+                                "Custom app logo, Cave Exclusive layer grouping & 'Cave' suffix formatting.",
+                                "Zenith > Imaginary > Otherworldly canonical sorting & centered gradient tier badges.",
+                                "Customizable UI fonts, 10 new app & profile themes, redesigned badges & vertical Tracker cards.",
+                            ],
+                        ),
+                        (
+                            "v1.3.0",
+                            &[
+                                "Discord-style Tracker drop cards, obtained timestamps in Collection & Images/Performance modes.",
+                            ],
+                        ),
+                        (
+                            "v1.2.0",
+                            &[
+                                "Built-in GitHub Releases updater in Settings for Windows (.exe) and Linux (.tar.gz).",
+                            ],
+                        ),
+                    ];
+                    for (idx, (ver, items)) in logs.iter().enumerate() {
+                        if idx > 0 {
+                            ui.add_space(8.0);
+                        }
+                        ui.label(RichText::new(*ver).size(13.5).strong().color(t::accent()));
+                        for line in *items {
+                            ui.label(
+                                RichText::new(format!("•  {line}"))
+                                    .size(12.0)
+                                    .color(t::muted()),
+                            );
+                        }
+                    }
+                });
+
+                ui.add_space(10.0);
+                // Credits
+                t::card().inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new("Credits")
+                                .size(13.0)
+                                .strong()
+                                .color(t::text()),
+                        );
+                        ui.label(
+                            RichText::new("·  Created by gregvreg  ·  Built with Rust & egui")
+                                .size(12.5)
+                                .color(t::muted()),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.hyperlink_to(
+                                "GitHub Repository",
+                                "https://github.com/gregvreg/rex-companion",
+                            );
+                        });
+                    });
+                });
+            });
+    }
+
+    // ------------------------------------------------------------------
     // Encyclopédie
     // ------------------------------------------------------------------
 
@@ -925,10 +1140,17 @@ impl App {
         ui.add_space(14.0);
 
         let avail = ui.available_size();
-        let list_w = (avail.x * 0.44).clamp(300.0, 460.0);
+        let splitter_w = 12.0_f32;
+        let split_ratio = self.save.enc_split.clamp(0.22, 0.65);
+        let min_list = 220.0_f32.min(avail.x * 0.45);
+        let max_list = (avail.x - splitter_w - 260.0).max(min_list);
+        let list_w = (avail.x * split_ratio).clamp(min_list, max_list);
+        let detail_w = (avail.x - list_w - splitter_w).max(200.0);
         let mut clicked = None;
         let mut actions = DetailActions::default();
+        let mut split_changed = false;
         ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
             ui.allocate_ui_with_layout(
                 egui::vec2(list_w, avail.y),
                 Layout::top_down(Align::LEFT),
@@ -973,9 +1195,35 @@ impl App {
                     });
                 },
             );
-            ui.add_space(14.0);
+
+            // Draggable vertical splitter between list and description
+            let (srect, sresp) =
+                ui.allocate_exact_size(egui::vec2(splitter_w, avail.y), Sense::click_and_drag());
+            let sresp = sresp
+                .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+                .on_hover_text("Drag to resize list and description");
+            let grip_col = if sresp.dragged() || sresp.hovered() {
+                t::accent()
+            } else {
+                t::border()
+            };
+            ui.painter().rect_filled(
+                Rect::from_center_size(srect.center(), egui::vec2(3.0, 44.0)),
+                CornerRadius::same(2),
+                grip_col,
+            );
+            if sresp.dragged() && avail.x > 1.0 {
+                let new_w = (list_w + sresp.drag_delta().x).clamp(min_list, max_list);
+                self.save.enc_split = (new_w / avail.x).clamp(0.22, 0.65);
+                split_changed = true;
+            }
+            if sresp.double_clicked() {
+                self.save.enc_split = 0.38;
+                split_changed = true;
+            }
+
             ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), avail.y),
+                egui::vec2(detail_w, avail.y),
                 Layout::top_down(Align::LEFT),
                 |ui| {
                     t::card().inner_margin(Margin::same(20)).show(ui, |ui| {
@@ -992,7 +1240,8 @@ impl App {
             self.selected = i;
         }
         self.apply_detail_actions(&ctx, actions);
-        if self.save.encyclopedia_search != self.search
+        if split_changed
+            || self.save.encyclopedia_search != self.search
             || self.save.encyclopedia_world != self.world
             || self.save.encyclopedia_tier != self.tier
             || self.save.encyclopedia_only_events != self.only_events
@@ -1016,20 +1265,20 @@ impl App {
         if self.save.image_mode != "none" {
             Frame::new()
                 .fill(t::sunken())
-                .corner_radius(CornerRadius::same(8))
+                .corner_radius(CornerRadius::same(10))
                 .inner_margin(Margin::same(14))
                 .show(ui, |ui| {
-                    ui.set_width(width - 28.0);
+                    ui.set_width((width - 28.0).max(120.0));
                     ui.vertical_centered(|ui| {
-                        let max = egui::vec2((width - 28.0).min(300.0), 190.0);
+                        let max = egui::vec2((width - 28.0).clamp(140.0, 480.0), 300.0);
                         if let Some(texture) = &self.image_texture {
                             let size = texture.size_vec2();
                             let scale = (max.x / size.x).min(max.y / size.y);
                             ui.add(egui::Image::new(texture).fit_to_exact_size(size * scale));
                         } else {
-                            ui.add_space(30.0);
-                            t::ore_icon(ui, &self.icons, &o.name, 96.0);
-                            ui.add_space(8.0);
+                            ui.add_space(34.0);
+                            t::ore_icon(ui, &self.icons, &o.name, 132.0);
+                            ui.add_space(10.0);
                             let status = if self.image_status.starts_with("Loading") {
                                 "Loading image…"
                             } else {
@@ -1670,162 +1919,164 @@ impl App {
             .collect();
         let mut toggles = Vec::new();
         if self.world != "All" {
-            // World selected: render one vertical column per layer (e.g. Moon Stone, Moon Mantle, Moon Core, Rocc, Cave Exclusive), rarest at top.
+            // World selected: responsive grid of layer columns (e.g. Moon Stone, Moon Mantle, Moon Core, Rocc, Cave Exclusive), rarest at top, never overflowing horizontally.
             let world_layers: Vec<String> = layers(&self.data, &self.world)
                 .into_iter()
                 .map(|(_, l)| l)
                 .collect();
-            let col_w = 278.0_f32;
-            ScrollArea::horizontal()
-                .id_salt("comp-layer-cols-h")
+            let avail_w = (ui.available_width() - 12.0).max(240.0);
+            let (cols, col_w) = grid(avail_w, 255.0, 10.0);
+            let inner_w = (col_w - 22.0).max(180.0);
+            ScrollArea::vertical()
+                .id_salt("comp-layer-grid-v")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.horizontal_top(|ui| {
-                        ui.spacing_mut().item_spacing.x = 10.0;
-                        for layer_name in &world_layers {
-                            let col_entries: Vec<&CompletionEntry> = entries
-                                .iter()
-                                .filter(|e| e.badge_layers.contains(layer_name))
-                                .collect();
-                            let (ldone, ltot) = progress(
-                                &self.data.ores,
-                                &self.save.completed,
-                                Some(&self.world),
-                                Some(layer_name),
-                            );
-                            t::card()
-                                .inner_margin(Margin::same(10))
-                                .show(ui, |ui| {
-                                    ui.set_width(col_w);
-                                    ui.horizontal(|ui| {
-                                        let (br, _) = ui.allocate_exact_size(
-                                            Vec2::splat(22.0),
-                                            Sense::hover(),
-                                        );
-                                        badges::paint_layer_badge(
+                    ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
+                    for chunk in world_layers.chunks(cols) {
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            for layer_name in chunk {
+                                let col_entries: Vec<&CompletionEntry> = entries
+                                    .iter()
+                                    .filter(|e| e.badge_layers.contains(layer_name))
+                                    .collect();
+                                let (ldone, ltot) = progress(
+                                    &self.data.ores,
+                                    &self.save.completed,
+                                    Some(&self.world),
+                                    Some(layer_name),
+                                );
+                                t::card()
+                                    .inner_margin(Margin::same(10))
+                                    .show(ui, |ui| {
+                                        ui.set_width(inner_w);
+                                        ui.horizontal(|ui| {
+                                            let (br, _) = ui.allocate_exact_size(
+                                                Vec2::splat(22.0),
+                                                Sense::hover(),
+                                            );
+                                            badges::paint_layer_badge(
+                                                ui,
+                                                br,
+                                                &self.world,
+                                                layer_name,
+                                                ltot > 0 && ldone == ltot,
+                                            );
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(layer_name)
+                                                        .size(13.5)
+                                                        .strong()
+                                                        .color(t::text()),
+                                                )
+                                                .truncate(),
+                                            );
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    ui.label(
+                                                        RichText::new(format!("{ldone}/{ltot}"))
+                                                            .size(11.5)
+                                                            .color(if ltot > 0 && ldone == ltot {
+                                                                t::success()
+                                                            } else {
+                                                                t::muted()
+                                                            }),
+                                                    );
+                                                },
+                                            );
+                                        });
+                                        ui.add_space(4.0);
+                                        t::progress_bar(
                                             ui,
-                                            br,
-                                            &self.world,
-                                            layer_name,
-                                            ltot > 0 && ldone == ltot,
-                                        );
-                                        ui.label(
-                                            RichText::new(layer_name)
-                                                .size(13.5)
-                                                .strong()
-                                                .color(t::text()),
-                                        );
-                                        ui.with_layout(
-                                            Layout::right_to_left(Align::Center),
-                                            |ui| {
-                                                ui.label(
-                                                    RichText::new(format!("{ldone}/{ltot}"))
-                                                        .size(11.5)
-                                                        .color(if ltot > 0 && ldone == ltot {
-                                                            t::success()
-                                                        } else {
-                                                            t::muted()
-                                                        }),
-                                                );
+                                            ratio(ldone, ltot),
+                                            if ltot > 0 && ldone == ltot {
+                                                t::success()
+                                            } else {
+                                                t::accent()
                                             },
                                         );
-                                    });
-                                    ui.add_space(4.0);
-                                    t::progress_bar(
-                                        ui,
-                                        ratio(ldone, ltot),
-                                        if ltot > 0 && ldone == ltot {
-                                            t::success()
+                                        ui.add_space(8.0);
+                                        if col_entries.is_empty() {
+                                            ui.label(
+                                                RichText::new("All obtained / filtered out")
+                                                    .size(11.5)
+                                                    .color(t::faint()),
+                                            );
                                         } else {
-                                            t::accent()
-                                        },
-                                    );
-                                    ui.add_space(8.0);
-                                    if col_entries.is_empty() {
-                                        ui.label(
-                                            RichText::new("All obtained / filtered out")
-                                                .size(11.5)
-                                                .color(t::faint()),
-                                        );
-                                    } else {
-                                        ScrollArea::vertical()
-                                            .id_salt(("comp-col", &self.world, layer_name))
-                                            .auto_shrink([false, true])
-                                            .show(ui, |ui| {
-                                                ui.spacing_mut().item_spacing.y = 4.0;
-                                                for entry in col_entries {
-                                                    let checked =
-                                                        self.save.completed.contains(&entry.key);
-                                                    let has_ion = self
-                                                        .save
-                                                        .completed_ionized
-                                                        .contains(&entry.key);
-                                                    let has_spec = self
-                                                        .save
-                                                        .completed_spectral
-                                                        .contains(&entry.key);
-                                                    let variant_tag = match (has_ion, has_spec) {
-                                                        (true, true) => "⚡🌌 · ",
-                                                        (true, false) => "⚡ · ",
-                                                        (false, true) => "🌌 · ",
-                                                        (false, false) => "",
-                                                    };
-                                                    let obtained_str = if checked {
-                                                        self.save
-                                                            .completed_at
-                                                            .get(&entry.key)
-                                                            .filter(|ts| !ts.is_empty())
-                                                            .map(|ts| {
-                                                                format!(
-                                                                    "Obtained on {}",
-                                                                    format_obtained_timestamp(ts)
-                                                                )
-                                                            })
-                                                    } else {
-                                                        None
-                                                    };
-                                                    let sub = if let Some(ref ts) = obtained_str {
-                                                        if layer_name == "Cave Exclusive" {
+                                            ui.spacing_mut().item_spacing.y = 4.0;
+                                            for entry in col_entries {
+                                                let checked =
+                                                    self.save.completed.contains(&entry.key);
+                                                let has_ion = self
+                                                    .save
+                                                    .completed_ionized
+                                                    .contains(&entry.key);
+                                                let has_spec = self
+                                                    .save
+                                                    .completed_spectral
+                                                    .contains(&entry.key);
+                                                let variant_tag = match (has_ion, has_spec) {
+                                                    (true, true) => "⚡🌌 · ",
+                                                    (true, false) => "⚡ · ",
+                                                    (false, true) => "🌌 · ",
+                                                    (false, false) => "",
+                                                };
+                                                let obtained_str = if checked {
+                                                    self.save
+                                                        .completed_at
+                                                        .get(&entry.key)
+                                                        .filter(|ts| !ts.is_empty())
+                                                        .map(|ts| {
                                                             format!(
-                                                                "{variant_tag}{} · {ts}",
-                                                                entry.layers.join(", ")
+                                                                "Obtained on {}",
+                                                                format_obtained_timestamp(ts)
                                                             )
-                                                        } else {
-                                                            format!("{variant_tag}{ts}")
-                                                        }
-                                                    } else if layer_name == "Cave Exclusive" {
+                                                        })
+                                                } else {
+                                                    None
+                                                };
+                                                let sub = if let Some(ref ts) = obtained_str {
+                                                    if layer_name == "Cave Exclusive" {
                                                         format!(
-                                                            "{variant_tag}{} · {}",
-                                                            entry.layers.join(", "),
-                                                            Self::rarity(entry.rarity)
+                                                            "{variant_tag}{} · {ts}",
+                                                            entry.layers.join(", ")
                                                         )
                                                     } else {
-                                                        format!(
-                                                            "{variant_tag}{}",
-                                                            Self::rarity(entry.rarity)
-                                                        )
-                                                    };
-                                                    let resp = Row {
-                                                        name: &entry.name,
-                                                        subtitle: &sub,
-                                                        right_top: "",
-                                                        right_bottom: "",
-                                                        right_bottom_color: t::muted(),
-                                                        selected: checked,
-                                                        height: 50.0,
+                                                        format!("{variant_tag}{ts}")
                                                     }
-                                                    .show(ui, &self.icons);
-                                                    paint_check(ui, resp.rect, checked);
-                                                    if resp.clicked() {
-                                                        toggles
-                                                            .push((entry.key.clone(), checked));
-                                                    }
+                                                } else if layer_name == "Cave Exclusive" {
+                                                    format!(
+                                                        "{variant_tag}{} · {}",
+                                                        entry.layers.join(", "),
+                                                        Self::rarity(entry.rarity)
+                                                    )
+                                                } else {
+                                                    format!(
+                                                        "{variant_tag}{}",
+                                                        Self::rarity(entry.rarity)
+                                                    )
+                                                };
+                                                let resp = Row {
+                                                    name: &entry.name,
+                                                    subtitle: &sub,
+                                                    right_top: "",
+                                                    right_bottom: "",
+                                                    right_bottom_color: t::muted(),
+                                                    selected: checked,
+                                                    height: 48.0,
                                                 }
-                                            });
-                                    }
-                                });
-                        }
-                    });
+                                                .show(ui, &self.icons);
+                                                paint_check(ui, resp.rect, checked);
+                                                if resp.clicked() {
+                                                    toggles.push((entry.key.clone(), checked));
+                                                }
+                                            }
+                                        }
+                                    });
+                            }
+                        });
+                    }
                 });
         } else {
             let (cols, col_w) = grid(ui.available_width(), 290.0, 8.0);
@@ -2732,6 +2983,16 @@ impl App {
                                     }
                                 });
                             }
+                            ui.add_space(6.0);
+                            let prev_show = self.save.show_profile_rarest_periods;
+                            t::toggle_chip(
+                                ui,
+                                &mut self.save.show_profile_rarest_periods,
+                                "Show Rarest Ore Periods (Today / Week / Month / Year)",
+                            );
+                            if self.save.show_profile_rarest_periods != prev_show {
+                                self.persist();
+                            }
                         }
                     });
             });
@@ -2745,27 +3006,60 @@ impl App {
             };
             format!("{badge}{} ({})", d.ore_name, d.rarity_text)
         });
-        let tile_count = if rarest_find.is_some() { 4.0 } else { 3.0 };
-        let w = (ui.available_width() - 8.0 * (tile_count - 1.0)) / tile_count;
-        ui.horizontal(|ui| {
-            t::stat_tile(ui, "Blocks Obtained", &format!("{done} / {total}"), w - 2.0);
-            t::stat_tile(
-                ui,
-                "World Badges",
-                &format!("{worlds_done} / {}", world_list.len()),
-                w - 2.0,
-            );
-            t::stat_tile(
-                ui,
+        let mut tiles: Vec<(&str, String)> = vec![
+            ("Blocks Obtained", format!("{done} / {total}")),
+            ("World Badges", format!("{worlds_done} / {}", world_list.len())),
+            (
                 "Layer Badges",
-                &format!("{layer_badges_done} / {}", all_layers.len()),
-                w - 2.0,
-            );
-            if let Some(rf) = rarest_find {
-                t::stat_tile(ui, "Rarest Find", &rf, w - 2.0);
+                format!("{layer_badges_done} / {}", all_layers.len()),
+            ),
+        ];
+        if let Some(rf) = rarest_find {
+            tiles.push(("Rarest Find", rf));
+        }
+        let (cols, w) = grid(ui.available_width(), 175.0, 8.0);
+        for chunk in tiles.chunks(cols) {
+            ui.horizontal(|ui| {
+                for (label, value) in chunk {
+                    t::stat_tile(ui, label, value, w - 2.0);
+                }
+            });
+            ui.add_space(6.0);
+        }
+
+        if self.save.show_profile_rarest_periods {
+            let (r_today, r_week, r_month, r_year) = self.rarest_drop_periods();
+            let fmt_drop = |d: Option<&discord::DiscordDrop>| -> String {
+                match d {
+                    Some(drop) => {
+                        let b = if drop.variant == discord::Variant::Normal {
+                            String::new()
+                        } else {
+                            format!("{} ", drop.variant.badge())
+                        };
+                        format!("{b}{} ({})", drop.ore_name, drop.rarity_text)
+                    }
+                    None => "—".into(),
+                }
+            };
+            let period_tiles = [
+                ("Rarest ore today", fmt_drop(r_today)),
+                ("Rarest ore this week", fmt_drop(r_week)),
+                ("Rarest ore this month", fmt_drop(r_month)),
+                ("Rarest ore this year", fmt_drop(r_year)),
+            ];
+            ui.add_space(4.0);
+            let (pcols, pw) = grid(ui.available_width(), 180.0, 8.0);
+            for chunk in period_tiles.chunks(pcols) {
+                ui.horizontal(|ui| {
+                    for (label, value) in chunk {
+                        t::stat_tile(ui, label, value, pw - 2.0);
+                    }
+                });
+                ui.add_space(6.0);
             }
-        });
-        ui.add_space(12.0);
+        }
+        ui.add_space(6.0);
 
         ui.horizontal(|ui| {
             t::segmented(
@@ -2967,25 +3261,47 @@ impl App {
     }
 
     // ------------------------------------------------------------------
-    // Mini-jeux
+    // Minigames
     // ------------------------------------------------------------------
 
     fn games(&mut self, ui: &mut Ui) {
-        t::header(ui, "Higher or Lower", "");
-        self.higher_game(ui);
+        t::header(ui, "Minigames", "");
+        ui.horizontal_wrapped(|ui| {
+            t::segmented(
+                ui,
+                &mut self.minigame,
+                &[
+                    (MiniGame::Higher, "Higher or Lower"),
+                    (MiniGame::Memory, "Memory Match"),
+                ],
+            );
+        });
+        ui.add_space(12.0);
+        match self.minigame {
+            MiniGame::Higher => self.higher_game(ui),
+            MiniGame::Memory => self.memory_game(ui),
+        }
     }
 
     fn versus_card(&self, ui: &mut Ui, ore: &Ore, reveal: bool, width: f32) {
-        t::card().inner_margin(Margin::same(18)).show(ui, |ui| {
-            ui.set_width(width - 38.0);
+        t::card().inner_margin(Margin::same(16)).show(ui, |ui| {
+            ui.set_width((width - 34.0).max(110.0));
             ui.vertical_centered(|ui| {
-                t::ore_icon(ui, &self.icons, &ore.name, 88.0);
+                t::ore_icon_force(ui, &self.icons, &ore.name, 96.0);
                 ui.add_space(10.0);
-                ui.label(RichText::new(&ore.name).size(17.0).strong().color(t::text()));
-                ui.label(
-                    RichText::new(format!("{} · {}", ore.world, ore.layer))
-                        .size(12.0)
-                        .color(t::muted()),
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&ore.name).size(17.0).strong().color(t::text()),
+                    )
+                    .truncate(),
+                );
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("{} · {}", ore.world, ore.layer))
+                            .size(12.0)
+                            .color(t::muted()),
+                    )
+                    .truncate(),
                 );
                 ui.add_space(8.0);
                 ui.label(
@@ -3007,7 +3323,7 @@ impl App {
             ui.label(RichText::new("Not enough ores.").color(t::muted()));
             return;
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(format!("Streak {}", self.higher_streak)).color(t::text()));
             ui.label(
                 RichText::new(format!(
@@ -3022,18 +3338,18 @@ impl App {
         ui.add_space(8.0);
         let a = self.data.ores[self.left].clone();
         let b = self.data.ores[self.right].clone();
-        let w = ((ui.available_width() - 60.0) / 2.0).min(340.0);
+        let w = ((ui.available_width() - 56.0) / 2.0).clamp(140.0, 340.0);
         ui.horizontal_top(|ui| {
             self.versus_card(ui, &a, true, w);
             ui.allocate_ui_with_layout(
-                egui::vec2(40.0, 230.0),
+                egui::vec2(36.0, 230.0),
                 Layout::centered_and_justified(egui::Direction::TopDown),
                 |ui| ui.label(RichText::new("vs").color(t::faint())),
             );
             self.versus_card(ui, &b, self.revealed, w);
         });
         ui.add_space(14.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if !self.revealed {
                 if ui.button("◀  Left").clicked() {
                     self.higher(false);
@@ -3047,6 +3363,269 @@ impl App {
         });
         ui.add_space(10.0);
         note_label(ui, &self.note);
+    }
+
+    fn memory_game(&mut self, ui: &mut Ui) {
+        if self.data.ores.len() < 6 {
+            ui.label(RichText::new("Not enough ores to play Memory Match.").color(t::muted()));
+            return;
+        }
+        if self.memory_cards.is_empty() {
+            self.start_memory_game();
+        }
+
+        // Auto-hide mismatched pair after 0.75s
+        if let Some(deadline) = self.memory_hide_at {
+            let now = Instant::now();
+            if now >= deadline {
+                self.memory_flipped.clear();
+                self.memory_hide_at = None;
+            } else {
+                ui.ctx().request_repaint_after(deadline - now);
+            }
+        }
+
+        let prev_diff = self.memory_diff;
+        let mut restart = false;
+        ui.horizontal_wrapped(|ui| {
+            t::segmented(
+                ui,
+                &mut self.memory_diff,
+                &[
+                    (MemoryDifficulty::Easy, "Easy (4×3)"),
+                    (MemoryDifficulty::Medium, "Medium (4×4)"),
+                    (MemoryDifficulty::Hard, "Hard (6×4)"),
+                ],
+            );
+            ui.add_space(8.0);
+            if ui.button("New Game").clicked() {
+                restart = true;
+            }
+        });
+        if self.memory_diff != prev_diff || restart {
+            self.start_memory_game();
+        }
+
+        let total_pairs = self.memory_cards.len() / 2;
+        let matched_pairs = self.memory_cards.iter().filter(|c| c.matched).count() / 2;
+        let all_matched = total_pairs > 0 && matched_pairs == total_pairs;
+        let elapsed_secs = if let Some(s) = self.memory_finished_secs {
+            s
+        } else if let Some(started) = self.memory_started {
+            ui.ctx().request_repaint_after(Duration::from_millis(500));
+            started.elapsed().as_secs()
+        } else {
+            0
+        };
+        let best_moves = self
+            .save
+            .records
+            .get(self.memory_diff.record_key())
+            .copied()
+            .unwrap_or(0);
+
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!("Pairs  {matched_pairs}/{total_pairs}"))
+                    .strong()
+                    .color(t::text()),
+            );
+            ui.label(RichText::new("·").color(t::faint()));
+            ui.label(
+                RichText::new(format!("Moves  {}", self.memory_moves)).color(t::text()),
+            );
+            ui.label(RichText::new("·").color(t::faint()));
+            ui.label(
+                RichText::new(format!(
+                    "Time  {:02}:{:02}",
+                    elapsed_secs / 60,
+                    elapsed_secs % 60
+                ))
+                .monospace()
+                .color(t::muted()),
+            );
+            if best_moves > 0 {
+                ui.label(RichText::new("·").color(t::faint()));
+                ui.label(
+                    RichText::new(format!("Best  {best_moves} moves")).color(t::accent()),
+                );
+            }
+        });
+
+        if all_matched {
+            ui.add_space(10.0);
+            t::card()
+                .stroke(Stroke::new(1.2_f32, t::success()))
+                .inner_margin(Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "Completed in {} moves ({:02}:{:02})!",
+                                self.memory_moves,
+                                elapsed_secs / 60,
+                                elapsed_secs % 60
+                            ))
+                            .size(14.0)
+                            .strong()
+                            .color(t::success()),
+                        );
+                        ui.add_space(8.0);
+                        if t::primary_button(ui, "Play Again").clicked() {
+                            self.start_memory_game();
+                        }
+                    });
+                });
+        }
+
+        ui.add_space(10.0);
+
+        let (cols, rows) = self.memory_diff.grid();
+        let gap = 8.0;
+        let avail_w = ui.available_width().max(240.0);
+        let avail_h = ui.available_height().max(260.0);
+        let card_w = ((avail_w - gap * (cols as f32 - 1.0)) / cols as f32).clamp(64.0, 148.0);
+        let card_h = ((avail_h - gap * (rows as f32 - 1.0) - 8.0) / rows as f32).clamp(74.0, 136.0);
+        let icon_sz = (card_w.min(card_h) - 36.0).clamp(32.0, 76.0);
+
+        let mut clicked_idx: Option<usize> = None;
+
+        ScrollArea::vertical()
+            .id_salt("memory_board")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for r in 0..rows {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for c in 0..cols {
+                            let idx = r * cols + c;
+                            let Some(card) = self.memory_cards.get(idx) else {
+                                continue;
+                            };
+                            let face_up = card.matched || self.memory_flipped.contains(&idx);
+                            let (fill, stroke) = if card.matched {
+                                (
+                                    t::success().gamma_multiply(0.14),
+                                    Stroke::new(1.3_f32, t::success().gamma_multiply(0.65)),
+                                )
+                            } else if face_up {
+                                (
+                                    t::raised(),
+                                    Stroke::new(1.3_f32, t::accent()),
+                                )
+                            } else {
+                                (t::card_bg(), Stroke::new(1.0_f32, t::border()))
+                            };
+
+                            let (rect, resp) = ui.allocate_exact_size(
+                                egui::vec2(card_w, card_h),
+                                Sense::click(),
+                            );
+                            let hovered = resp.hovered() && !face_up;
+                            ui.painter().rect(
+                                rect,
+                                CornerRadius::same(10),
+                                if hovered { t::raised() } else { fill },
+                                if hovered {
+                                    Stroke::new(1.2_f32, t::accent())
+                                } else {
+                                    stroke
+                                },
+                                egui::StrokeKind::Inside,
+                            );
+
+                            if face_up {
+                                if let Some(ore) = self.data.ores.get(card.ore_idx) {
+                                    let inner = rect.shrink2(egui::vec2(6.0, 6.0));
+                                    ui.allocate_new_ui(
+                                        egui::UiBuilder::new().max_rect(inner),
+                                        |ui| {
+                                            ui.vertical_centered(|ui| {
+                                                ui.add_space(
+                                                    ((inner.height() - icon_sz - 18.0) * 0.5)
+                                                        .max(0.0),
+                                                );
+                                                t::ore_icon_force(
+                                                    ui,
+                                                    &self.icons,
+                                                    &ore.name,
+                                                    icon_sz,
+                                                );
+                                                ui.add_space(4.0);
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(&ore.name)
+                                                            .size(11.0)
+                                                            .strong()
+                                                            .color(t::text()),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                            });
+                                        },
+                                    );
+                                }
+                            } else {
+                                ui.painter().text(
+                                    rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    "?",
+                                    egui::FontId::proportional(24.0),
+                                    if hovered { t::accent() } else { t::faint() },
+                                );
+                            }
+
+                            if resp.clicked() && !face_up {
+                                clicked_idx = Some(idx);
+                            }
+                        }
+                    });
+                    if r + 1 < rows {
+                        ui.add_space(gap);
+                    }
+                }
+            });
+
+        if let Some(idx) = clicked_idx {
+            // If two mismatched cards were still showing, hide them immediately on next click
+            if self.memory_hide_at.is_some() {
+                self.memory_flipped.clear();
+                self.memory_hide_at = None;
+            }
+            if self.memory_started.is_none() {
+                self.memory_started = Some(Instant::now());
+            }
+            if !self.memory_flipped.contains(&idx) && self.memory_flipped.len() < 2 {
+                self.memory_flipped.push(idx);
+                if self.memory_flipped.len() == 2 {
+                    self.memory_moves += 1;
+                    let a = self.memory_flipped[0];
+                    let b = self.memory_flipped[1];
+                    if self.memory_cards[a].ore_idx == self.memory_cards[b].ore_idx {
+                        self.memory_cards[a].matched = true;
+                        self.memory_cards[b].matched = true;
+                        self.memory_flipped.clear();
+                        if self.memory_cards.iter().all(|c| c.matched) {
+                            let secs = self
+                                .memory_started
+                                .map(|s| s.elapsed().as_secs())
+                                .unwrap_or(0);
+                            self.memory_finished_secs = Some(secs);
+                            let key = self.memory_diff.record_key().to_owned();
+                            let best = self.save.records.get(&key).copied().unwrap_or(0);
+                            if best == 0 || self.memory_moves < best {
+                                self.save.records.insert(key, self.memory_moves);
+                            }
+                            self.persist();
+                        }
+                    } else {
+                        self.memory_hide_at = Some(Instant::now() + Duration::from_millis(750));
+                        ui.ctx().request_repaint_after(Duration::from_millis(750));
+                    }
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------------
