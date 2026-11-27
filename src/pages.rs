@@ -8,12 +8,11 @@ use eframe::egui::{
     RichText, ScrollArea, Sense, Stroke, Ui, Vec2,
 };
 
-const PAGES: [(Page, &str); 6] = [
+const PAGES: [(Page, &str); 5] = [
     (Page::Encyclopedia, "Encyclopedia"),
     (Page::Completionist, "Collection"),
     (Page::Profile, "Profile & Badges"),
-    (Page::Games, "Mini-Games"),
-    (Page::Inventory, "Inventory"),
+    (Page::Games, "Higher or Lower"),
     (Page::Settings, "Settings"),
 ];
 
@@ -253,14 +252,9 @@ impl App {
                 Page::Completionist => self.completionist(ui),
                 Page::Profile => self.profile(ui),
                 Page::Games => self.games(ui),
-                Page::Inventory => self.inventory(ui),
                 Page::Settings => self.settings(ui),
             });
         self.modals(ctx);
-        if self.auto && self.page == Page::Games && self.game == Game::Mining {
-            self.mine();
-            ctx.request_repaint_after(Duration::from_millis(240));
-        }
     }
 
     fn modals(&mut self, ctx: &egui::Context) {
@@ -286,24 +280,6 @@ impl App {
                 });
             (accepted, cancelled || modal.should_close())
         };
-        if self.confirm_inventory {
-            let (ok, close) = confirm(
-                ctx,
-                "confirm-inventory",
-                "Reset inventory?",
-                "Inventory, roll count, and drop history will be cleared.",
-            );
-            if ok {
-                self.save.inventory.clear();
-                self.save.drops.clear();
-                self.save.rolls = 0;
-                self.last_drop = None;
-                self.persist();
-            }
-            if ok || close {
-                self.confirm_inventory = false;
-            }
-        }
         if self.confirm_records {
             let (ok, close) = confirm(
                 ctx,
@@ -1092,9 +1068,6 @@ impl App {
                 }
                 self.persist();
             }
-            if let Some(q) = self.save.inventory.get(&o.name) {
-                ui.label(RichText::new(format!("×{q} dans l’inventaire")).color(t::muted()));
-            }
         });
 
         if !o.spawn.is_empty() {
@@ -1327,6 +1300,28 @@ impl App {
             search_field(ui, &mut self.search, "Search…");
             filter_combo(ui, "comp-world", "World", &mut self.world, &world_list);
             t::toggle_chip(ui, &mut self.hide_done, "Hide obtained");
+            if self.discord_configured() {
+                let ctx = ui.ctx().clone();
+                let label = if self.discord_syncing {
+                    "Syncing…"
+                } else {
+                    "Sync Discord"
+                };
+                if ui
+                    .add_enabled(!self.discord_syncing, egui::Button::new(label))
+                    .clicked()
+                {
+                    self.start_discord_sync(&ctx, discord::SyncMode::Incremental);
+                }
+                if !self.discord_status.is_empty() {
+                    let color = if self.discord_error {
+                        t::danger()
+                    } else {
+                        t::muted()
+                    };
+                    ui.label(RichText::new(&self.discord_status).size(12.0).color(color));
+                }
+            }
         });
         ui.add_space(10.0);
 
@@ -2115,23 +2110,8 @@ impl App {
     // ------------------------------------------------------------------
 
     fn games(&mut self, ui: &mut Ui) {
-        t::header(ui, "Mini-Games", "");
-        let mut game = self.game;
-        if t::segmented(
-            ui,
-            &mut game,
-            &[
-                (Game::Higher, "Higher or Lower"),
-                (Game::Mining, "Mining Simulator"),
-            ],
-        ) {
-            self.game = game;
-        }
-        ui.add_space(18.0);
-        match self.game {
-            Game::Higher => self.higher_game(ui),
-            Game::Mining => self.mining(ui),
-        }
+        t::header(ui, "Higher or Lower", "");
+        self.higher_game(ui);
     }
 
     fn versus_card(&self, ui: &mut Ui, ore: &Ore, reveal: bool, width: f32) {
@@ -2208,255 +2188,6 @@ impl App {
         note_label(ui, &self.note);
     }
 
-    fn mining(&mut self, ui: &mut Ui) {
-        let world_list = worlds(&self.data);
-        t::card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                ui.vertical(|ui| {
-                    t::section(ui, "Luck");
-                    let mut luck = self.luck;
-                    t::segmented(
-                        ui,
-                        &mut luck,
-                        &[
-                            (1, "1×"),
-                            (2, "2×"),
-                            (5, "5×"),
-                            (10, "10×"),
-                            (50, "50×"),
-                            (250, "250×"),
-                        ],
-                    );
-                    self.luck = luck;
-                });
-                ui.add_space(14.0);
-                ui.vertical(|ui| {
-                    t::section(ui, "Batch");
-                    let mut batch = self.batch;
-                    t::segmented(
-                        ui,
-                        &mut batch,
-                        &[(1, "×1"), (10, "×10"), (100, "×100"), (500, "×500")],
-                    );
-                    self.batch = batch;
-                });
-                ui.add_space(14.0);
-                ui.vertical(|ui| {
-                    t::section(ui, "World");
-                    filter_combo(ui, "mine-world", "World", &mut self.world, &world_list);
-                });
-            });
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                if t::primary_button(ui, "Mine").clicked() {
-                    self.mine();
-                }
-                t::toggle_chip(ui, &mut self.auto, "Auto-roll");
-            });
-        });
-        ui.add_space(12.0);
-        let unique = self
-            .data
-            .ores
-            .iter()
-            .filter(|o| self.save.inventory.contains_key(&o.name))
-            .map(|o| o.name.as_str())
-            .collect::<HashSet<_>>()
-            .len();
-        let distinct = self
-            .data
-            .ores
-            .iter()
-            .map(|o| o.name.as_str())
-            .collect::<HashSet<_>>()
-            .len();
-        let w = ((ui.available_width() - 16.0) / 3.0).floor();
-        ui.horizontal_top(|ui| {
-            t::stat_tile(ui, "Rolls", &self.save.rolls.to_string(), w - 2.0);
-            t::stat_tile(
-                ui,
-                "Unique Ores",
-                &format!("{unique} / {distinct}"),
-                w - 2.0,
-            );
-            t::card()
-                .inner_margin(Margin::symmetric(14, 12))
-                .show(ui, |ui| {
-                    ui.set_width(w - 30.0);
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Last Drop").size(11.5).color(t::muted()));
-                        if let Some(o) = self.last_drop.and_then(|i| self.data.ores.get(i)) {
-                            ui.horizontal(|ui| {
-                                t::ore_icon(ui, &self.icons, &o.name, 24.0);
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(&o.name).size(15.0).strong().color(t::text()),
-                                    )
-                                    .truncate(),
-                                );
-                            });
-                        } else {
-                            ui.label(RichText::new("—").size(18.0).color(t::faint()));
-                        }
-                    });
-                });
-        });
-        ui.add_space(8.0);
-        note_label(ui, &self.note);
-        ui.add_space(14.0);
-        t::section(ui, "Recent Rare Drops");
-        if self.save.drops.is_empty() {
-            ui.label(
-                RichText::new("No rare drops yet (≥ 1/10,000 or event).")
-                    .color(t::faint()),
-            );
-            return;
-        }
-        t::card().inner_margin(Margin::same(6)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ScrollArea::vertical().id_salt("drops").show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for d in &self.save.drops {
-                    let (name, rest) = d.split_once(" — ").unwrap_or((d.as_str(), ""));
-                    Row {
-                        name,
-                        subtitle: "",
-                        right_top: rest,
-                        right_bottom: "",
-                        right_bottom_color: t::muted(),
-                        selected: false,
-                        height: 38.0,
-                    }
-                    .show(ui, &self.icons);
-                }
-            });
-        });
-    }
-
-    // ------------------------------------------------------------------
-    // Inventaire
-    // ------------------------------------------------------------------
-
-    fn inventory(&mut self, ui: &mut Ui) {
-        t::header(
-            ui,
-            "Inventory & Stats",
-            "Mining simulator results.",
-        );
-        let by_name: HashMap<&str, &Ore> = self
-            .data
-            .ores
-            .iter()
-            .map(|o| (o.name.as_str(), o))
-            .collect();
-        let rarest = by_name
-            .values()
-            .filter(|o| self.save.inventory.contains_key(&o.name))
-            .max_by(|a, b| a.rarity.total_cmp(&b.rarity))
-            .map(|o| format!("{} · {}", o.name, Self::rarity(o.rarity)))
-            .unwrap_or_else(|| "—".into());
-        let discovered = by_name
-            .keys()
-            .filter(|n| self.save.inventory.contains_key(**n))
-            .count();
-        let tiles = [
-            ("Rolls", self.save.rolls.to_string()),
-            ("Discovered", format!("{} / {}", discovered, by_name.len())),
-            ("Rarest Obtained", rarest),
-            (
-                "Best Higher/Lower",
-                self.save.records.get("higher").unwrap_or(&0).to_string(),
-            ),
-        ];
-        let (cols, w) = grid(ui.available_width(), 190.0, 8.0);
-        for chunk in tiles.chunks(cols) {
-            ui.horizontal(|ui| {
-                for (label, value) in chunk {
-                    t::stat_tile(ui, label, value, w - 2.0);
-                }
-            });
-        }
-        ui.add_space(14.0);
-        ui.horizontal_wrapped(|ui| {
-            search_field(ui, &mut self.search, "Search inventory…");
-            let mut by_rarity = self.inv_sort == "Rarity";
-            if t::segmented(ui, &mut by_rarity, &[(false, "Quantity"), (true, "Rarity")]) {
-                self.inv_sort = if by_rarity { "Rarity" } else { "Quantity" }.into();
-            }
-        });
-        ui.add_space(10.0);
-        let query = self.search.to_lowercase();
-        let mut items: Vec<(&String, &u64)> = self
-            .save
-            .inventory
-            .iter()
-            .filter(|(n, _)| n.to_lowercase().contains(&query))
-            .collect();
-        if self.inv_sort == "Rarity" {
-            items.sort_by(|a, b| {
-                rarity_for(&self.data, b.0).total_cmp(&rarity_for(&self.data, a.0))
-            });
-        } else {
-            items.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
-        }
-        if items.is_empty() {
-            t::card().show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(
-                    RichText::new(if self.save.inventory.is_empty() {
-                        "Inventory is empty — run the mining simulator in Mini-Games."
-                    } else {
-                        "No results."
-                    })
-                    .color(t::muted()),
-                );
-            });
-            return;
-        }
-        let (cols, col_w) = grid(ui.available_width(), 260.0, 8.0);
-        let rows = items.len().div_ceil(cols);
-        ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
-        ScrollArea::vertical()
-            .id_salt("inventory")
-            .auto_shrink([false, false])
-            .show_rows(ui, 46.0, rows, |ui, range| {
-                for r in range {
-                    ui.horizontal(|ui| {
-                        for c in 0..cols {
-                            let Some((name, qty)) = items.get(r * cols + c) else {
-                                break;
-                            };
-                            let ore = by_name.get(name.as_str());
-                            let sub = ore
-                                .map(|o| format!("{} · {}", o.world, Self::rarity(o.rarity)))
-                                .unwrap_or_default();
-                            let tier = ore.map(|o| displayed_tier(o)).unwrap_or("");
-                            let qty = format!("×{qty}");
-                            ui.allocate_ui(egui::vec2(col_w, 46.0), |ui| {
-                                Frame::new()
-                                    .fill(t::card_bg())
-                                    .stroke(Stroke::new(1.0f32, t::border()))
-                                    .corner_radius(CornerRadius::same(8))
-                                    .show(ui, |ui| {
-                                        Row {
-                                            name,
-                                            subtitle: &sub,
-                                            right_top: &qty,
-                                            right_bottom: tier,
-                                            right_bottom_color: tier_color(tier),
-                                            selected: false,
-                                            height: 44.0,
-                                        }
-                                        .show(ui, &self.icons);
-                                    });
-                            });
-                        }
-                    });
-                }
-            });
-    }
-
     // ------------------------------------------------------------------
     // Paramètres
     // ------------------------------------------------------------------
@@ -2496,6 +2227,130 @@ impl App {
                                 self.persist();
                             }
                         }
+                    });
+                });
+                ui.add_space(10.0);
+                t::card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    t::section(ui, "Discord Tracker");
+                    ui.label(
+                        RichText::new(
+                            "Automatically check off blocks in Collection from your Discord tracker channel.",
+                        )
+                        .size(12.5)
+                        .color(t::muted()),
+                    );
+                    ui.add_space(8.0);
+                    let mut changed = false;
+                    let mut reset_cursor = false;
+                    egui::Grid::new("discord-settings-grid")
+                        .num_columns(2)
+                        .spacing([12.0, 8.0])
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("Bot Token").color(t::muted()));
+                            ui.horizontal(|ui| {
+                                let res = ui.add(
+                                    egui::TextEdit::singleline(&mut self.save.discord_bot_token)
+                                        .password(!self.discord_show_token)
+                                        .desired_width(340.0)
+                                        .hint_text("Paste Discord bot token…"),
+                                );
+                                if res.changed() {
+                                    changed = true;
+                                }
+                                let toggle_label = if self.discord_show_token {
+                                    "Hide"
+                                } else {
+                                    "Show"
+                                };
+                                if ui.button(toggle_label).clicked() {
+                                    self.discord_show_token = !self.discord_show_token;
+                                }
+                            });
+                            ui.end_row();
+
+                            ui.label(RichText::new("Channel ID").color(t::muted()));
+                            let ch_res = ui.add(
+                                egui::TextEdit::singleline(&mut self.save.discord_channel_id)
+                                    .desired_width(240.0)
+                                    .hint_text("e.g. 1234567890123456789"),
+                            );
+                            if ch_res.changed() {
+                                changed = true;
+                                reset_cursor = true;
+                            }
+                            ui.end_row();
+
+                            ui.label(RichText::new("Roblox Username").color(t::muted()));
+                            let pl_res = ui.add(
+                                egui::TextEdit::singleline(&mut self.save.discord_player_name)
+                                    .desired_width(240.0)
+                                    .hint_text("e.g. gregosinges (leave empty for all)"),
+                            );
+                            if pl_res.changed() {
+                                changed = true;
+                                reset_cursor = true;
+                            }
+                            ui.end_row();
+                        });
+                    ui.add_space(8.0);
+                    let prev_auto = self.save.discord_auto_sync;
+                    ui.horizontal_wrapped(|ui| {
+                        t::toggle_chip(
+                            ui,
+                            &mut self.save.discord_auto_sync,
+                            "Auto-sync (every 20s)",
+                        );
+                        let can_sync = self.discord_configured() && !self.discord_syncing;
+                        if ui
+                            .add_enabled(can_sync, egui::Button::new("Sync Now"))
+                            .clicked()
+                        {
+                            self.start_discord_sync(&ctx, discord::SyncMode::Incremental);
+                        }
+                        if ui
+                            .add_enabled(can_sync, egui::Button::new("Sync Full History"))
+                            .clicked()
+                        {
+                            self.start_discord_sync(&ctx, discord::SyncMode::FullHistory);
+                        }
+                    });
+                    if self.save.discord_auto_sync != prev_auto {
+                        changed = true;
+                        if self.save.discord_auto_sync {
+                            self.discord_next_sync = Instant::now();
+                        }
+                    }
+                    if changed {
+                        if reset_cursor {
+                            self.save.discord_last_message_id.clear();
+                        }
+                        self.persist();
+                    }
+                    if !self.discord_status.is_empty() {
+                        ui.add_space(6.0);
+                        let color = if self.discord_error {
+                            t::danger()
+                        } else {
+                            t::muted()
+                        };
+                        ui.label(RichText::new(&self.discord_status).size(12.5).color(color));
+                    }
+                    ui.add_space(6.0);
+                    egui::CollapsingHeader::new(
+                        RichText::new("How to set up").size(12.0).color(t::faint()),
+                    )
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(
+                                "1. Open discord.com/developers/applications → New Application → Bot.\n\
+                                 2. Enable \"Message Content Intent\" under Privileged Gateway Intents and copy the Bot Token.\n\
+                                 3. Under OAuth2 → URL Generator, select scope \"bot\" with permissions \"View Channels\" & \"Read Message History\", then invite it to your server.\n\
+                                 4. Right-click your tracker channel in Discord (Developer Mode enabled) → Copy Channel ID.",
+                            )
+                            .size(12.0)
+                            .color(t::muted()),
+                        );
                     });
                 });
                 ui.add_space(10.0);
@@ -2550,9 +2405,6 @@ impl App {
                     ui.set_width(ui.available_width());
                     t::section(ui, "Reset");
                     ui.horizontal(|ui| {
-                        if t::danger_button(ui, "Inventory & History").clicked() {
-                            self.confirm_inventory = true;
-                        }
                         if t::danger_button(ui, "Mini-Game Records").clicked() {
                             self.confirm_records = true;
                         }
@@ -2593,7 +2445,6 @@ impl App {
                 self.selected = 0;
                 self.left = 0;
                 self.right = self.data.ores.len().saturating_sub(1);
-                self.last_drop = None;
                 self.icons = Icons::new(ctx, Self::icon_jobs(&self.data, &self.save));
                 self.persist();
                 self.note = "Workbook reloaded.".into();

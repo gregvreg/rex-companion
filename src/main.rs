@@ -1,4 +1,5 @@
 mod badges;
+mod discord;
 mod icons;
 mod pages;
 mod theme;
@@ -60,9 +61,6 @@ struct Save {
     workbook: String,
     modified: u64,
     bytes: u64,
-    inventory: HashMap<String, u64>,
-    drops: Vec<String>,
-    rolls: u64,
     records: HashMap<String, u64>,
     completed: HashSet<String>,
     wiki_pages: HashMap<String, String>,
@@ -77,6 +75,11 @@ struct Save {
     profile_theme: String,
     app_theme: String,
     favorite_ores: Vec<String>,
+    discord_bot_token: String,
+    discord_channel_id: String,
+    discord_player_name: String,
+    discord_auto_sync: bool,
+    discord_last_message_id: String,
 }
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
@@ -84,7 +87,6 @@ enum Page {
     Completionist,
     Profile,
     Games,
-    Inventory,
     Settings,
 }
 #[derive(PartialEq, Clone, Copy)]
@@ -92,17 +94,11 @@ enum ShareAction {
     CopyImage,
     SavePng,
 }
-#[derive(PartialEq, Clone, Copy)]
-enum Game {
-    Higher,
-    Mining,
-}
 struct App {
     data: GameData,
     save: Save,
     save_path: PathBuf,
     page: Page,
-    game: Game,
     selected: usize,
     search: String,
     world: String,
@@ -114,11 +110,6 @@ struct App {
     left: usize,
     right: usize,
     revealed: bool,
-    luck: u32,
-    batch: u32,
-    auto: bool,
-    inv_sort: String,
-    confirm_inventory: bool,
     confirm_records: bool,
     image_tx: Sender<(String, String, String, Result<Vec<u8>, String>)>,
     image_rx: Receiver<(String, String, String, Result<Vec<u8>, String>)>,
@@ -148,7 +139,6 @@ struct App {
     wiki_url_error: String,
     icons: icons::Icons,
     hide_done: bool,
-    last_drop: Option<usize>,
     profile_editing: bool,
     profile_name_input: String,
     profile_avatar_input: String,
@@ -167,6 +157,13 @@ struct App {
     share_card_rect: Option<egui::Rect>,
     share_pending_action: Option<ShareAction>,
     share_feedback: String,
+    discord_tx: Sender<discord::DiscordEvent>,
+    discord_rx: Receiver<discord::DiscordEvent>,
+    discord_syncing: bool,
+    discord_status: String,
+    discord_error: bool,
+    discord_show_token: bool,
+    discord_next_sync: Instant,
 }
 
 struct DecodedImageFrame {
@@ -1183,6 +1180,7 @@ impl App {
         let (decoded_tx, decoded_rx) = mpsc::channel();
         let (avatar_tx, avatar_rx) = mpsc::channel();
         let (picker_tx, picker_rx) = mpsc::channel();
+        let (discord_tx, discord_rx) = mpsc::channel();
         let image_inflight = Arc::new(Mutex::new(HashSet::new()));
         let icon_jobs = Self::icon_jobs(&data, &save);
         let profile_name_input = if save.profile_name.is_empty() {
@@ -1196,7 +1194,6 @@ impl App {
             save,
             save_path: sp,
             page: Page::Encyclopedia,
-            game: Game::Higher,
             selected: 0,
             search,
             world,
@@ -1208,11 +1205,6 @@ impl App {
             left: 0,
             right: n.saturating_sub(1),
             revealed: false,
-            luck: 1,
-            batch: 1,
-            auto: false,
-            inv_sort: "Quantity".into(),
-            confirm_inventory: false,
             confirm_records: false,
             image_tx,
             image_rx,
@@ -1232,7 +1224,6 @@ impl App {
             wiki_url_error: String::new(),
             icons: icons::Icons::new(ctx, icon_jobs),
             hide_done: false,
-            last_drop: None,
             profile_editing: false,
             profile_name_input,
             profile_avatar_input,
@@ -1251,6 +1242,13 @@ impl App {
             share_card_rect: None,
             share_pending_action: None,
             share_feedback: String::new(),
+            discord_tx,
+            discord_rx,
+            discord_syncing: false,
+            discord_status: String::new(),
+            discord_error: false,
+            discord_show_token: false,
+            discord_next_sync: Instant::now(),
         };
         if !a.save.profile_avatar.is_empty() && !a.save.profile_avatar.starts_with("ore:") {
             let src = a.save.profile_avatar.clone();
@@ -1264,68 +1262,101 @@ impl App {
             let _ = fs::write(&self.save_path, b);
         }
     }
-    fn mine(&mut self) {
-        let list: Vec<usize> = self
-            .data
-            .ores
-            .iter()
-            .enumerate()
-            .filter(|(_, o)| self.world == "All" || o.world == self.world)
-            .map(|(i, _)| i)
-            .collect();
-        if list.is_empty() {
+    fn discord_configured(&self) -> bool {
+        !self.save.discord_bot_token.trim().is_empty()
+            && !self.save.discord_channel_id.trim().is_empty()
+    }
+    fn start_discord_sync(&mut self, ctx: &egui::Context, mode: discord::SyncMode) {
+        if self.discord_syncing || !self.discord_configured() {
             return;
         }
-        let mut rng = rand::thread_rng();
-        let mut last_drop = String::new();
-        let mut rare_alert: Option<String> = None;
-        for _ in 0..self.batch {
-            let weights: Vec<f64> = list
-                .iter()
-                .map(|i| {
-                    let base = self.data.ores[*i].rarity.max(1.0);
-                    1.0 / (1.0 + (base - 1.0) / self.luck as f64)
-                })
-                .collect();
-            let sum: f64 = weights.iter().sum();
-            let mut roll = rng.gen::<f64>() * sum;
-            let mut pick = list[0];
-            for (i, w) in list.iter().zip(weights) {
-                roll -= w;
-                if roll <= 0.0 {
-                    pick = *i;
-                    break;
+        self.discord_syncing = true;
+        self.discord_error = false;
+        self.discord_status = match mode {
+            discord::SyncMode::Incremental => "Syncing Discord…".into(),
+            discord::SyncMode::FullHistory => "Syncing Discord history…".into(),
+        };
+        let cfg = discord::DiscordConfig {
+            token: self.save.discord_bot_token.clone(),
+            channel_id: self.save.discord_channel_id.clone(),
+            player_name: self.save.discord_player_name.clone(),
+            last_message_id: self.save.discord_last_message_id.clone(),
+        };
+        discord::spawn_sync(
+            cfg,
+            self.data.ores.clone(),
+            mode,
+            self.discord_tx.clone(),
+            ctx.clone(),
+        );
+    }
+    fn poll_discord(&mut self, ctx: &egui::Context) {
+        while let Ok(event) = self.discord_rx.try_recv() {
+            match event {
+                discord::DiscordEvent::Progress { scanned, matched } => {
+                    self.discord_status =
+                        format!("Syncing… {scanned} messages scanned, {matched} blocks matched");
+                }
+                discord::DiscordEvent::Finished {
+                    mode,
+                    scanned,
+                    keys,
+                    newest_message_id,
+                } => {
+                    self.discord_syncing = false;
+                    self.discord_error = false;
+                    self.discord_next_sync = Instant::now() + Duration::from_secs(20);
+                    let mut added = 0usize;
+                    for key in keys {
+                        if self.save.completed.insert(key) {
+                            added += 1;
+                        }
+                    }
+                    let mut changed = added > 0;
+                    if let Some(newest) = newest_message_id {
+                        if self.save.discord_last_message_id != newest {
+                            self.save.discord_last_message_id = newest;
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        self.persist();
+                    }
+                    self.discord_status = match (mode, added) {
+                        (discord::SyncMode::FullHistory, 0) => {
+                            format!("History synced · {scanned} messages scanned, already up to date")
+                        }
+                        (discord::SyncMode::FullHistory, n) => {
+                            format!("History synced · +{n} new blocks ({scanned} messages scanned)")
+                        }
+                        (discord::SyncMode::Incremental, 0) => {
+                            if scanned == 0 {
+                                "Synced · no new messages".into()
+                            } else {
+                                format!("Synced · {scanned} new messages, already up to date")
+                            }
+                        }
+                        (discord::SyncMode::Incremental, n) => {
+                            format!("Synced · +{n} new blocks ({scanned} new messages)")
+                        }
+                    };
+                }
+                discord::DiscordEvent::Error(err) => {
+                    self.discord_syncing = false;
+                    self.discord_error = true;
+                    self.discord_next_sync = Instant::now() + Duration::from_secs(30);
+                    self.discord_status = err;
                 }
             }
-            let o = &self.data.ores[pick];
-            self.last_drop = Some(pick);
-            last_drop = format!("{} — {}", o.name, Self::rarity(o.rarity));
-            *self.save.inventory.entry(o.name.clone()).or_default() += 1;
-            self.save.rolls += 1;
-            if o.rarity >= 10_000.0 || !o.event.is_empty() {
-                rare_alert = Some(o.name.clone());
-                self.save.drops.insert(
-                    0,
-                    format!(
-                        "{} — {}{}",
-                        o.name,
-                        Self::rarity(o.rarity),
-                        if o.event.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" · {}", o.event)
-                        }
-                    ),
-                );
-                self.save.drops.truncate(20);
+        }
+        if self.save.discord_auto_sync && self.discord_configured() && !self.discord_syncing {
+            let now = Instant::now();
+            if now >= self.discord_next_sync {
+                self.start_discord_sync(ctx, discord::SyncMode::Incremental);
+            } else {
+                ctx.request_repaint_after(self.discord_next_sync - now);
             }
         }
-        self.note = if let Some(name) = rare_alert {
-            format!("✦ Rare drop: {name} · last roll: {last_drop}")
-        } else {
-            format!("Last roll: {last_drop}")
-        };
-        self.persist();
     }
     fn rarity(n: f64) -> String {
         let digits = format!("{n:.0}");
@@ -1491,6 +1522,7 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_avatar(ctx);
+        self.poll_discord(ctx);
         if let Some(action) = self.share_pending_action {
             let screenshot = ctx.input(|i| {
                 i.raw.events.iter().find_map(|e| match e {
@@ -1693,13 +1725,6 @@ fn ionized_rarity(ore: &Ore) -> Option<f64> {
 fn spectral_rarity(ore: &Ore) -> Option<f64> {
     ore.spectral
         .or_else(|| tier_variant_multipliers(&ore.tier).map(|(_, spectral)| ore.rarity * spectral))
-}
-fn rarity_for(d: &GameData, n: &str) -> f64 {
-    d.ores
-        .iter()
-        .find(|o| o.name == n)
-        .map(|o| o.rarity)
-        .unwrap_or(f64::MAX)
 }
 fn tier_color(t: &str) -> egui::Color32 {
     match t {

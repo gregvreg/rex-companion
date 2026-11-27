@@ -32,10 +32,10 @@ Built with **Rust** and **egui** for Linux.
 | --- | --- |
 | 📚 **Explore** | Search and filter blocks by world and rarity tier. Rarity sorting keeps tiers grouped. |
 | 🖼️ **Personalize** | Load artwork from the Fandom wiki, or set a custom wiki page or direct image URL. Animated GIFs are supported. |
-| ✅ **Collect** | Mark blocks as collected, follow completion by world and layer, and earn badges. |
-| 🎮 **Play** | Try spawn-message quizzes, compare rarity, mine simulated drops, and track your inventory and records. |
+| ✅ **Collect** | Mark blocks as collected manually or auto-sync from a Discord tracker channel, follow completion by world and layer, and earn badges. |
+| 🎮 **Play** | Compare block rarities in Higher or Lower and track your best streak. |
 
-Your encyclopedia filters, collection, custom image sources, inventory, and game records are saved locally and restored on your next launch. Artwork is cached to speed up future visits.
+Your encyclopedia filters, collection, custom image sources, Discord tracker settings, and game records are saved locally and restored on your next launch. Artwork is cached to speed up future visits.
 
 <a id="variant-odds"></a>
 ## 🎲 Variant odds
@@ -132,7 +132,7 @@ Your save data and copied workbook remain under `~/.local/share/rex-reincarnated
 
 | Location | Contents |
 | --- | --- |
-| `~/.local/share/rex-reincarnated/save.json` | Completion, filters, custom links, inventory, and records |
+| `~/.local/share/rex-reincarnated/save.json` | Completion, filters, custom links, Discord tracker settings, and records |
 | `~/.local/share/rex-reincarnated/data-cache.json` | Parsed workbook data |
 | `~/.cache/rex-reincarnated/block-images/` | Downloaded block artwork |
 | `~/.cache/rex-reincarnated/icons/` | Ore icons from the Fandom wiki (small PNGs) |
