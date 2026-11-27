@@ -94,6 +94,11 @@ enum ShareAction {
     CopyImage,
     SavePng,
 }
+#[derive(PartialEq, Clone, Copy)]
+enum PickerKind {
+    Avatar,
+    Workbook,
+}
 struct App {
     data: GameData,
     save: Save,
@@ -148,8 +153,8 @@ struct App {
     avatar_loaded_source: String,
     avatar_tx: Sender<(String, Result<egui::ColorImage, String>)>,
     avatar_rx: Receiver<(String, Result<egui::ColorImage, String>)>,
-    picker_tx: Sender<Option<String>>,
-    picker_rx: Receiver<Option<String>>,
+    picker_tx: Sender<(PickerKind, Option<String>)>,
+    picker_rx: Receiver<(PickerKind, Option<String>)>,
     picker_open: bool,
     badge_filter: usize,
     fav_ore_search: String,
@@ -781,7 +786,6 @@ fn base_rarity(value: &str) -> Option<f64> {
         .collect();
     token.replace(',', "").parse().ok()
 }
-const USER_XLSX_DIR: &str = "/home/greg/Documents/Rex/rex-table/xlsx";
 
 fn parse(path: &Path) -> Result<GameData, String> {
     let mut wb = open_workbook_auto(path).map_err(|e| e.to_string())?;
@@ -1076,33 +1080,47 @@ fn workbook_arg() -> Option<PathBuf> {
         .map(PathBuf::from)
         .find(|p| p.extension().is_some_and(|e| e == "xlsx"))
 }
+fn newest_xlsx_in(dir: &Path) -> Option<PathBuf> {
+    fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("xlsx"))
+        })
+        .max_by_key(|p| {
+            fs::metadata(p)
+                .and_then(|m| m.modified())
+                .unwrap_or(UNIX_EPOCH)
+        })
+}
+fn discover_default_workbook() -> Option<PathBuf> {
+    let mut dirs_to_check = vec![config_dir(), PathBuf::from("data")];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            dirs_to_check.push(parent.join("data"));
+            dirs_to_check.push(parent.join("../share/rex-reincarnated"));
+        }
+    }
+    dirs_to_check.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data"));
+    if let Some(dl) = dirs::download_dir() {
+        dirs_to_check.push(dl);
+    }
+    dirs_to_check
+        .into_iter()
+        .find_map(|dir| newest_xlsx_in(&dir))
+}
 fn discover(save: &Save) -> Option<PathBuf> {
     if let Some(path) = workbook_arg().filter(|p| p.is_file()) {
         return Some(path);
     }
-    let newest_in = |dir: &Path| -> Option<PathBuf> {
-        fs::read_dir(dir)
-            .ok()?
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| {
-                p.is_file()
-                    && p.extension()
-                        .is_some_and(|e| e.eq_ignore_ascii_case("xlsx"))
-            })
-            .max_by_key(|p| {
-                fs::metadata(p)
-                    .and_then(|m| m.modified())
-                    .unwrap_or(UNIX_EPOCH)
-            })
-    };
-    newest_in(Path::new(USER_XLSX_DIR))
-        .or_else(|| {
-            let p = PathBuf::from(&save.workbook);
-            p.is_file().then_some(p)
-        })
-        .or_else(|| newest_in(&config_dir()))
-        .or_else(|| newest_in(&dirs::download_dir().unwrap_or_default()))
+    let saved = PathBuf::from(&save.workbook);
+    if !save.workbook.is_empty() && saved.is_file() {
+        return Some(saved);
+    }
+    discover_default_workbook()
 }
 impl App {
     fn new(ctx: &egui::Context) -> Self {
@@ -1462,17 +1480,49 @@ impl App {
                 }
             }
         }
-        while let Ok(picked) = self.picker_rx.try_recv() {
+        while let Ok((kind, picked)) = self.picker_rx.try_recv() {
             self.picker_open = false;
             if let Some(path) = picked {
-                self.profile_avatar_input = path.clone();
-                self.save.profile_avatar = path.clone();
-                self.persist();
-                self.load_avatar(ctx, &path);
+                match kind {
+                    PickerKind::Avatar => {
+                        self.profile_avatar_input = path.clone();
+                        self.save.profile_avatar = path.clone();
+                        self.persist();
+                        self.load_avatar(ctx, &path);
+                    }
+                    PickerKind::Workbook => {
+                        self.load_workbook_from(ctx, PathBuf::from(path));
+                    }
+                }
             }
         }
     }
     fn open_avatar_picker(&mut self, ctx: &egui::Context) {
+        self.open_file_picker(
+            ctx,
+            PickerKind::Avatar,
+            "Choose a profile picture",
+            "Images | *.png *.jpg *.jpeg *.webp *.gif",
+            "*.png *.jpg *.jpeg *.webp *.gif|Images",
+        );
+    }
+    fn open_workbook_picker(&mut self, ctx: &egui::Context) {
+        self.open_file_picker(
+            ctx,
+            PickerKind::Workbook,
+            "Choose an Excel workbook (.xlsx)",
+            "Excel Workbooks | *.xlsx",
+            "*.xlsx|Excel Workbooks",
+        );
+    }
+    fn open_file_picker(
+        &mut self,
+        ctx: &egui::Context,
+        kind: PickerKind,
+        title: &'static str,
+        zenity_filter: &'static str,
+        kdialog_filter: &'static str,
+    ) {
         if self.picker_open {
             return;
         }
@@ -1480,12 +1530,10 @@ impl App {
         let tx = self.picker_tx.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
+            let title_arg = format!("--title={title}");
+            let filter_arg = format!("--file-filter={zenity_filter}");
             let zenity = std::process::Command::new("zenity")
-                .args([
-                    "--file-selection",
-                    "--title=Choose a profile picture",
-                    "--file-filter=Images | *.png *.jpg *.jpeg *.webp *.gif",
-                ])
+                .args(["--file-selection", &title_arg, &filter_arg])
                 .output();
             let picked = match zenity {
                 Ok(out) if out.status.success() => {
@@ -1498,11 +1546,7 @@ impl App {
                         .display()
                         .to_string();
                     std::process::Command::new("kdialog")
-                        .args([
-                            "--getopenfilename",
-                            &home,
-                            "*.png *.jpg *.jpeg *.webp *.gif|Images",
-                        ])
+                        .args(["--getopenfilename", &home, kdialog_filter])
                         .output()
                         .ok()
                         .filter(|o| o.status.success())
@@ -1513,7 +1557,7 @@ impl App {
                 }
                 _ => None,
             };
-            let _ = tx.send(picked);
+            let _ = tx.send((kind, picked));
             ctx.request_repaint();
         });
     }

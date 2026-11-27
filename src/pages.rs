@@ -2367,10 +2367,26 @@ impl App {
                         .color(t::text()),
                     );
                     ui.add_space(8.0);
-                    if ui.button("Reload Workbook").clicked() {
-                        self.reload_workbook(&ctx);
-                    }
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add_enabled(!self.picker_open, egui::Button::new("Choose .xlsx…"))
+                            .clicked()
+                        {
+                            self.open_workbook_picker(&ctx);
+                        }
+                        if ui.button("Reload Workbook").clicked() {
+                            self.reload_workbook(&ctx);
+                        }
+                        if ui.button("Use Bundled Default").clicked() {
+                            if let Some(default_path) = discover_default_workbook() {
+                                self.load_workbook_from(&ctx, default_path);
+                            } else {
+                                self.note = "No default workbook found in data/ or ~/.local/share/rex-reincarnated/.".into();
+                            }
+                        }
+                    });
                     if !self.note.is_empty() {
+                        ui.add_space(4.0);
                         ui.label(RichText::new(&self.note).color(t::muted()));
                     }
                 });
@@ -2421,11 +2437,7 @@ impl App {
             });
     }
 
-    fn reload_workbook(&mut self, ctx: &egui::Context) {
-        let Some(p) = discover(&self.save) else {
-            self.note = "No workbook found.".into();
-            return;
-        };
+    pub(super) fn load_workbook_from(&mut self, ctx: &egui::Context, p: PathBuf) {
         match parse(&p) {
             Ok(d) => {
                 self.data = d;
@@ -2447,9 +2459,23 @@ impl App {
                 self.right = self.data.ores.len().saturating_sub(1);
                 self.icons = Icons::new(ctx, Self::icon_jobs(&self.data, &self.save));
                 self.persist();
-                self.note = "Workbook reloaded.".into();
+                self.note = format!(
+                    "Loaded {} ({} ores).",
+                    p.file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| p.display().to_string()),
+                    self.data.ores.len()
+                );
             }
             Err(e) => self.note = e,
         }
+    }
+
+    fn reload_workbook(&mut self, ctx: &egui::Context) {
+        let Some(p) = discover(&self.save) else {
+            self.note = "No workbook found.".into();
+            return;
+        };
+        self.load_workbook_from(ctx, p);
     }
 }

@@ -2,13 +2,13 @@
 
 # ⛏️ REx: Reincarnated Companion
 
-### Your desktop companion for exploring, collecting, and tracking every block.
+### A fast, native Linux desktop companion for exploring, collecting, and auto-tracking every block in **REx: Reincarnated**.
 
-Built with **Rust** and **egui** for Linux.
+Built with **Rust** and **egui** — comes with a bundled block spreadsheet so it works out of the box, and lets you load your own `.xlsx` at any time.
 
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust&logoColor=white)
-![Linux](https://img.shields.io/badge/Platform-Linux-informational?logo=linux&logoColor=white)
-![egui](https://img.shields.io/badge/UI-egui-blue)
+![Platform](https://img.shields.io/badge/Platform-Linux-informational?logo=linux&logoColor=white)
+![UI](https://img.shields.io/badge/UI-egui%20%2F%20eframe-blue)
 
 </div>
 
@@ -16,33 +16,136 @@ Built with **Rust** and **egui** for Linux.
 
 ## 🧭 Contents
 
-- [✨ Features](#features)
-- [🎲 Variant odds](#variant-odds)
-- [📊 Spreadsheet data](#spreadsheet-data)
-- [🚀 Quick start](#quick-start)
-- [🛠️ Build from source](#build-from-source)
-- [🐧 Arch Linux installation](#arch-linux-installation)
-- [💾 Local files](#local-files)
-- [🔧 Tech stack](#tech-stack)
+- [✨ Features](#-features)
+- [🚀 Installation](#-installation)
+- [📊 Spreadsheet Data (`.xlsx`)](#-spreadsheet-data-xlsx)
+- [🤖 Discord Tracker Auto-Sync](#-discord-tracker-auto-sync)
+- [🎲 Variant Odds](#-variant-odds)
+- [💾 Local Files](#-local-files)
+- [🔧 Tech Stack](#-tech-stack)
 
-<a id="features"></a>
+---
+
 ## ✨ Features
 
 | | |
 | --- | --- |
-| 📚 **Explore** | Search and filter blocks by world and rarity tier. Rarity sorting keeps tiers grouped. |
-| 🖼️ **Personalize** | Load artwork from the Fandom wiki, or set a custom wiki page or direct image URL. Animated GIFs are supported. |
-| ✅ **Collect** | Mark blocks as collected manually or auto-sync from a Discord tracker channel, follow completion by world and layer, and earn badges. |
-| 🎮 **Play** | Compare block rarities in Higher or Lower and track your best streak. |
+| 📚 **Encyclopedia** | Browse, search, and filter every block by world, rarity tier, and event. Rarity sorting keeps tiers cleanly grouped. |
+| ✅ **Collection & Badges** | Track your completion across worlds and layers, unlock progression badges, and generate shareable profile cards. |
+| 🤖 **Discord Auto-Sync** | Connect a read-only Discord bot to your tracker channel to automatically check off mined blocks (including **Ionized** and **Spectral** variants) in real time or from full channel history. |
+| 🖼️ **Wiki Art & Custom Themes** | Automatically fetches block icons and artwork (including animated GIFs) from the Fandom wiki, supports custom image URLs, and includes multiple app themes. |
+| 🎮 **Higher or Lower** | Test your rarity knowledge with a fast Higher or Lower mini-game and track your best streak. |
 
-Your encyclopedia filters, collection, custom image sources, Discord tracker settings, and game records are saved locally and restored on your next launch. Artwork is cached to speed up future visits.
+All filters, collection progress, custom artwork links, Discord tracker settings, and records are saved locally and restored on launch.
 
-<a id="variant-odds"></a>
-## 🎲 Variant odds
+---
 
-Ionized and Spectral odds are calculated from each block's **base rarity** and **rarity tier**. Explicit variant odds in the workbook take priority; otherwise, the tier multipliers below are used.
+## 🚀 Installation
 
-| Rarity tier | ⚡ Ionized | 🌌 Spectral |
+### 1. Install system dependencies
+
+<details>
+<summary><b>Arch Linux / EndeavourOS / CachyOS</b></summary>
+
+```bash
+sudo pacman -S rust base-devel pkgconf libxkbcommon wayland libx11 mesa curl
+```
+
+</details>
+
+<details>
+<summary><b>Ubuntu / Debian</b></summary>
+
+```bash
+sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev curl
+# Install Rust via rustup if not already installed:
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+</details>
+
+<details>
+<summary><b>Fedora</b></summary>
+
+```bash
+sudo dnf install gcc pkgconf-pkg-config libxkbcommon-devel wayland-devel libX11-devel mesa-libGL-devel curl rust cargo
+```
+
+</details>
+
+> **Optional:** Install `zenity` (GTK) or `kdialog` (KDE) for the native file picker when choosing custom `.xlsx` workbooks or profile avatars.
+
+### 2. Clone & install
+
+```bash
+git clone https://github.com/gregvreg/rex-companion.git
+cd rex-companion
+./install.sh
+```
+
+`install.sh` builds the optimized release binary, installs it to `~/.local/bin/rex-companion`, creates an application launcher entry, and copies the default `.xlsx` workbook from `data/` into `~/.local/share/rex-reincarnated/`.
+
+To run directly without installing:
+
+```bash
+cargo run --release
+```
+
+To uninstall (keeps your save data in `~/.local/share/rex-reincarnated/`):
+
+```bash
+./uninstall.sh
+```
+
+---
+
+## 📊 Spreadsheet Data (`.xlsx`)
+
+A default block workbook is bundled in [`data/`](data/) so the app works immediately with all blocks loaded.
+
+You can switch to your own `.xlsx` workbook at any time:
+- **In the app:** Go to **Settings → Workbook** and click **Choose `.xlsx`…** (or **Use Bundled Default** to switch back).
+- **Via CLI:** Pass any `.xlsx` path directly:
+  ```bash
+  rex-companion /path/to/your-workbook.xlsx
+  ```
+- **During install:** Pass a custom workbook to the installer:
+  ```bash
+  ./install.sh /path/to/your-workbook.xlsx
+  ```
+
+### Expected columns
+
+| Required | Optional |
+| --- | --- |
+| `Block Name`, `Rarity`, `Rarity Tier`, `World`, `Layer` | `Cave`, `Ionized`, `Spectral`, `Spawn Message` |
+
+The parsed cache refreshes automatically whenever the workbook path, modification time, or file size changes. You can also inspect any workbook from the terminal:
+
+```bash
+rex-companion --inspect-data /path/to/workbook.xlsx
+rex-companion --list-blocks /path/to/workbook.xlsx
+```
+
+---
+
+## 🤖 Discord Tracker Auto-Sync
+
+If your drops are logged to a Discord channel (e.g. `player has found Block`, `player has found an ionized Block`, `player has found a spectral Block`), REx Companion can check them off in **Collection** automatically:
+
+1. Go to the [Discord Developer Portal](https://discord.com/developers/applications) → **New Application** → **Bot**.
+2. Enable **Message Content Intent** under *Privileged Gateway Intents* and copy your **Bot Token**.
+3. Under **OAuth2 → URL Generator**, select scope `bot` with permissions **View Channels** and **Read Message History**, then invite the bot to your server.
+4. Enable *Developer Mode* in Discord, right-click your tracker channel → **Copy Channel ID**.
+5. Open **Settings → Discord Tracker** in REx Companion, paste your **Bot Token**, **Channel ID**, and **Roblox Username**, then click **Sync Full History** (and enable **Auto-sync** for live updates every 20s).
+
+---
+
+## 🎲 Variant Odds
+
+Ionized and Spectral odds are calculated from each block's **base rarity** and **rarity tier**. Explicit variant odds in the workbook take priority; otherwise, the tier multipliers below are used:
+
+| Rarity Tier | ⚡ Ionized | 🌌 Spectral |
 | --- | ---: | ---: |
 | Common | 110× | 1,650× |
 | Uncommon | 100× | 1,500× |
@@ -59,87 +162,22 @@ Ionized and Spectral odds are calculated from each block's **base rarity** and *
 | Imaginary | 15× | 225× |
 | Zenith | 10× | 150× |
 
-<a id="spreadsheet-data"></a>
-## 📊 Spreadsheet data
+---
 
-The workbook is the source for block names, base rarity, rarity tier, world, layer, cave, and any event or variant data it contains. Missing event data is left absent.
-
-By default, REx loads the most recently modified `.xlsx` file from:
-
-```text
-/home/greg/Documents/Rex/rex-table/xlsx/
-```
-
-The normalized workbook needs these columns:
-
-| Required | Optional |
-| --- | --- |
-| `Block Name`, `Rarity`, `Rarity Tier`, `World`, `Layer` | `Cave`, `Ionized`, `Spectral`, `Spawn Message` |
-
-You can pass a workbook path explicitly to override automatic discovery. The parsed-data cache is refreshed when the workbook path, modification time, or file size changes.
-
-<a id="quick-start"></a>
-## 🚀 Quick start
-
-```bash
-cargo run --release
-```
-
-Use a specific workbook:
-
-```bash
-cargo run --release -- "/path/to/rex-table.xlsx"
-```
-
-<a id="build-from-source"></a>
-## 🛠️ Build from source
-
-Install Rust and the Linux development libraries, then build the optimized application:
-
-```bash
-cargo build --release
-```
-
-Inspect a workbook or print its block list:
-
-```bash
-./target/release/rex-companion --inspect-data "/path/to/rex-table.xlsx"
-./target/release/rex-companion --list-blocks "/path/to/rex-table.xlsx"
-```
-
-<a id="arch-linux-installation"></a>
-## 🐧 Arch Linux installation
-
-The included installer is tailored to the author's Arch Linux setup. It checks for Rust and the required packages, builds the release binary, installs a desktop entry, and copies the newest workbook into the app's data directory.
-
-```bash
-sudo pacman -S rust base-devel pkgconf libxkbcommon wayland libx11 mesa
-./install.sh
-```
-
-If it finds `~/.config/hypr/config/keybinds.lua`, the script assigns **Super + P** to REx and **Super + Space** to the Serpantinum launcher. The installer also assumes the workbook folder listed above; review its paths and keybind changes before using it on another setup.
-
-Uninstall the application with:
-
-```bash
-./uninstall.sh
-```
-
-Your save data and copied workbook remain under `~/.local/share/rex-reincarnated/`.
-
-<a id="local-files"></a>
-## 💾 Local files
+## 💾 Local Files
 
 | Location | Contents |
 | --- | --- |
-| `~/.local/share/rex-reincarnated/save.json` | Completion, filters, custom links, Discord tracker settings, and records |
-| `~/.local/share/rex-reincarnated/data-cache.json` | Parsed workbook data |
+| `~/.local/share/rex-reincarnated/save.json` | Collection progress, filters, custom links, Discord tracker settings, and records |
+| `~/.local/share/rex-reincarnated/data-cache.json` | Parsed workbook cache |
+| `~/.local/share/rex-reincarnated/*.xlsx` | Installed default workbook |
 | `~/.cache/rex-reincarnated/block-images/` | Downloaded block artwork |
-| `~/.cache/rex-reincarnated/icons/` | Ore icons from the Fandom wiki (small PNGs) |
+| `~/.cache/rex-reincarnated/icons/` | Cached Fandom wiki ore icons |
 
-<a id="tech-stack"></a>
-## 🔧 Tech stack
+---
+
+## 🔧 Tech Stack
 
 - 🦀 [Rust](https://www.rust-lang.org/)
-- 🎨 [egui](https://github.com/emilk/egui) and [eframe](https://github.com/emilk/egui/tree/master/crates/eframe)
-- 📄 [Calamine](https://github.com/tafia/calamine) for Excel workbook parsing
+- 🎨 [egui](https://github.com/emilk/egui) & [eframe](https://github.com/emilk/egui/tree/master/crates/eframe)
+- 📄 [calamine](https://github.com/tafia/calamine) for `.xlsx` parsing
