@@ -1,3 +1,4 @@
+mod badges;
 mod icons;
 mod pages;
 mod theme;
@@ -71,6 +72,11 @@ struct Save {
     encyclopedia_tier: String,
     encyclopedia_only_events: bool,
     encyclopedia_sort: String,
+    profile_name: String,
+    profile_avatar: String,
+    profile_theme: String,
+    app_theme: String,
+    favorite_ores: Vec<String>,
 }
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
@@ -80,6 +86,11 @@ enum Page {
     Games,
     Inventory,
     Settings,
+}
+#[derive(PartialEq, Clone, Copy)]
+enum ShareAction {
+    CopyImage,
+    SavePng,
 }
 #[derive(PartialEq, Clone, Copy)]
 enum Game {
@@ -144,6 +155,24 @@ struct App {
     icons: icons::Icons,
     hide_done: bool,
     last_drop: Option<usize>,
+    profile_editing: bool,
+    profile_name_input: String,
+    profile_avatar_input: String,
+    profile_avatar_error: String,
+    profile_avatar_loading: bool,
+    avatar_texture: Option<egui::TextureHandle>,
+    avatar_loaded_source: String,
+    avatar_tx: Sender<(String, Result<egui::ColorImage, String>)>,
+    avatar_rx: Receiver<(String, Result<egui::ColorImage, String>)>,
+    picker_tx: Sender<Option<String>>,
+    picker_rx: Receiver<Option<String>>,
+    picker_open: bool,
+    badge_filter: usize,
+    fav_ore_search: String,
+    share_card_open: bool,
+    share_card_rect: Option<egui::Rect>,
+    share_pending_action: Option<ShareAction>,
+    share_feedback: String,
 }
 
 struct DecodedImageFrame {
@@ -1090,10 +1119,12 @@ impl App {
         let _ = fs::create_dir_all(&dir);
         let sp = dir.join("save.json");
         let cp = dir.join("data-cache.json");
-        let mut save = fs::read(&sp)
+        let mut save: Save = fs::read(&sp)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        theme::set_app_theme(&save.app_theme);
+        theme::apply(ctx);
         let mut data = GameData::default();
         if let Some(p) = discover(&save) {
             if let Ok(m) = fs::metadata(&p) {
@@ -1157,8 +1188,16 @@ impl App {
         };
         let (image_tx, image_rx) = mpsc::channel();
         let (decoded_tx, decoded_rx) = mpsc::channel();
+        let (avatar_tx, avatar_rx) = mpsc::channel();
+        let (picker_tx, picker_rx) = mpsc::channel();
         let image_inflight = Arc::new(Mutex::new(HashSet::new()));
         let icon_jobs = Self::icon_jobs(&data, &save);
+        let profile_name_input = if save.profile_name.is_empty() {
+            "Explorateur".to_owned()
+        } else {
+            save.profile_name.clone()
+        };
+        let profile_avatar_input = save.profile_avatar.clone();
         let mut a = Self {
             data,
             save,
@@ -1206,7 +1245,29 @@ impl App {
             icons: icons::Icons::new(ctx, icon_jobs),
             hide_done: false,
             last_drop: None,
+            profile_editing: false,
+            profile_name_input,
+            profile_avatar_input,
+            profile_avatar_error: String::new(),
+            profile_avatar_loading: false,
+            avatar_texture: None,
+            avatar_loaded_source: String::new(),
+            avatar_tx,
+            avatar_rx,
+            picker_tx,
+            picker_rx,
+            picker_open: false,
+            badge_filter: 0,
+            fav_ore_search: String::new(),
+            share_card_open: false,
+            share_card_rect: None,
+            share_pending_action: None,
+            share_feedback: String::new(),
         };
+        if !a.save.profile_avatar.is_empty() && !a.save.profile_avatar.starts_with("ore:") {
+            let src = a.save.profile_avatar.clone();
+            a.load_avatar(ctx, &src);
+        }
         a.next_quiz();
         a.persist();
         a
@@ -1357,10 +1418,200 @@ impl App {
         self.right = rand::thread_rng().gen_range(0..self.data.ores.len());
         self.revealed = false
     }
+    fn load_avatar(&mut self, ctx: &egui::Context, source: &str) {
+        let source = source.trim().to_owned();
+        self.profile_avatar_error.clear();
+        if source.is_empty() || source.starts_with("ore:") {
+            self.avatar_texture = None;
+            self.avatar_loaded_source = source;
+            self.profile_avatar_loading = false;
+            return;
+        }
+        self.avatar_loaded_source = source.clone();
+        self.profile_avatar_loading = true;
+        let tx = self.avatar_tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let res = if source.starts_with("http://") || source.starts_with("https://") {
+                let cache_dir = dirs::cache_dir()
+                    .unwrap_or_else(std::env::temp_dir)
+                    .join("rex-reincarnated")
+                    .join("avatars");
+                let _ = fs::create_dir_all(&cache_dir);
+                let mut h: u64 = 0xcbf29ce484222325;
+                for b in source.bytes() {
+                    h ^= b as u64;
+                    h = h.wrapping_mul(0x100000001b3);
+                }
+                let cache_path = cache_dir.join(format!("{h:016x}.img"));
+                if let Ok(bytes) = fs::read(&cache_path) {
+                    badges::circular_avatar_image(&bytes)
+                } else {
+                    curl_bytes(&source).and_then(|bytes| {
+                        let img = badges::circular_avatar_image(&bytes)?;
+                        let _ = fs::write(&cache_path, &bytes);
+                        Ok(img)
+                    })
+                }
+            } else {
+                let path = if let Some(rest) = source.strip_prefix("~/") {
+                    dirs::home_dir()
+                        .unwrap_or_else(|| PathBuf::from("."))
+                        .join(rest)
+                } else {
+                    PathBuf::from(&source)
+                };
+                fs::read(&path)
+                    .map_err(|e| format!("Fichier introuvable : {e}"))
+                    .and_then(|bytes| badges::circular_avatar_image(&bytes))
+            };
+            let _ = tx.send((source, res));
+            ctx.request_repaint();
+        });
+    }
+    fn poll_avatar(&mut self, ctx: &egui::Context) {
+        while let Ok((source, res)) = self.avatar_rx.try_recv() {
+            if source != self.avatar_loaded_source {
+                continue;
+            }
+            self.profile_avatar_loading = false;
+            match res {
+                Ok(img) => {
+                    self.avatar_texture = Some(ctx.load_texture(
+                        "profile-avatar",
+                        img,
+                        egui::TextureOptions::LINEAR,
+                    ));
+                    self.profile_avatar_error.clear();
+                }
+                Err(e) => {
+                    self.avatar_texture = None;
+                    self.profile_avatar_error = e;
+                }
+            }
+        }
+        while let Ok(picked) = self.picker_rx.try_recv() {
+            self.picker_open = false;
+            if let Some(path) = picked {
+                self.profile_avatar_input = path.clone();
+                self.save.profile_avatar = path.clone();
+                self.persist();
+                self.load_avatar(ctx, &path);
+            }
+        }
+    }
+    fn open_avatar_picker(&mut self, ctx: &egui::Context) {
+        if self.picker_open {
+            return;
+        }
+        self.picker_open = true;
+        let tx = self.picker_tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let zenity = std::process::Command::new("zenity")
+                .args([
+                    "--file-selection",
+                    "--title=Choisir une photo de profil",
+                    "--file-filter=Images | *.png *.jpg *.jpeg *.webp *.gif",
+                ])
+                .output();
+            let picked = match zenity {
+                Ok(out) if out.status.success() => {
+                    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+                    (!s.is_empty()).then_some(s)
+                }
+                Err(_) => {
+                    let home = dirs::home_dir()
+                        .unwrap_or_else(|| PathBuf::from("."))
+                        .display()
+                        .to_string();
+                    std::process::Command::new("kdialog")
+                        .args([
+                            "--getopenfilename",
+                            &home,
+                            "*.png *.jpg *.jpeg *.webp *.gif|Images",
+                        ])
+                        .output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                        .and_then(|o| {
+                            let s = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+                            (!s.is_empty()).then_some(s)
+                        })
+                }
+                _ => None,
+            };
+            let _ = tx.send(picked);
+            ctx.request_repaint();
+        });
+    }
 }
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_avatar(ctx);
+        if let Some(action) = self.share_pending_action {
+            let screenshot = ctx.input(|i| {
+                i.raw.events.iter().find_map(|e| match e {
+                    egui::Event::Screenshot { image, .. } => Some(Arc::clone(image)),
+                    _ => None,
+                })
+            });
+            if let Some(img) = screenshot {
+                self.share_pending_action = None;
+                let cropped = if let Some(rect) = self.share_card_rect {
+                    img.region(&rect, Some(ctx.pixels_per_point()))
+                } else {
+                    (*img).clone()
+                };
+                match action {
+                    ShareAction::CopyImage => {
+                        let res = arboard::Clipboard::new().and_then(|mut cb| {
+                            cb.set_image(arboard::ImageData {
+                                width: cropped.width(),
+                                height: cropped.height(),
+                                bytes: std::borrow::Cow::Borrowed(cropped.as_raw()),
+                            })
+                        });
+                        self.share_feedback = match res {
+                            Ok(()) => "Carte copiée dans le presse-papier !".into(),
+                            Err(e) => format!("Erreur presse-papier : {e}"),
+                        };
+                    }
+                    ShareAction::SavePng => {
+                        let name_slug: String = self
+                            .save
+                            .profile_name
+                            .trim()
+                            .chars()
+                            .map(|c| if c.is_alphanumeric() { c } else { '-' })
+                            .collect();
+                        let slug = if name_slug.is_empty() {
+                            "explorateur".to_owned()
+                        } else {
+                            name_slug.to_lowercase()
+                        };
+                        let dir = dirs::picture_dir().unwrap_or_else(config_dir);
+                        let _ = fs::create_dir_all(&dir);
+                        let path = dir.join(format!("rex-profil-{slug}.png"));
+                        let res = image::RgbaImage::from_raw(
+                            cropped.width() as u32,
+                            cropped.height() as u32,
+                            cropped.as_raw().to_vec(),
+                        )
+                        .ok_or_else(|| "Image invalide".to_owned())
+                        .and_then(|rgba| {
+                            rgba.save(&path)
+                                .map_err(|e| format!("Échec sauvegarde : {e}"))
+                        });
+                        self.share_feedback = match res {
+                            Ok(()) => format!("Enregistrée : {}", path.display()),
+                            Err(e) => e,
+                        };
+                    }
+                }
+            }
+        }
         self.ui(ctx);
     }
 }

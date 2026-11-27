@@ -5,27 +5,196 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Margin, Rect, Response,
     RichText, Sense, Shadow, Stroke, TextStyle, Ui, Vec2,
 };
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub const BG: Color32 = Color32::from_rgb(17, 19, 22);
-pub const SIDEBAR: Color32 = Color32::from_rgb(13, 15, 18);
-pub const CARD: Color32 = Color32::from_rgb(23, 26, 30);
-pub const RAISED: Color32 = Color32::from_rgb(30, 34, 39);
-pub const HOVER: Color32 = Color32::from_rgb(36, 40, 46);
-pub const SUNKEN: Color32 = Color32::from_rgb(12, 14, 16);
-pub const BORDER: Color32 = Color32::from_rgb(37, 41, 47);
-pub const TEXT: Color32 = Color32::from_rgb(222, 225, 230);
-pub const MUTED: Color32 = Color32::from_rgb(140, 146, 155);
-pub const FAINT: Color32 = Color32::from_rgb(92, 98, 107);
-pub const ACCENT: Color32 = Color32::from_rgb(122, 162, 247);
-pub const SUCCESS: Color32 = Color32::from_rgb(126, 196, 146);
-pub const DANGER: Color32 = Color32::from_rgb(232, 112, 112);
-pub const GOLD: Color32 = Color32::from_rgb(224, 192, 112);
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub light: bool,
+    pub bg: Color32,
+    pub sidebar: Color32,
+    pub card: Color32,
+    pub raised: Color32,
+    pub hover: Color32,
+    pub sunken: Color32,
+    pub border: Color32,
+    pub text: Color32,
+    pub muted: Color32,
+    pub faint: Color32,
+    pub accent: Color32,
+    pub success: Color32,
+    pub danger: Color32,
+    pub gold: Color32,
+}
+
+pub const APP_THEMES: [Palette; 6] = [
+    Palette {
+        id: "sombre",
+        label: "Sombre",
+        light: false,
+        bg: Color32::from_rgb(17, 19, 22),
+        sidebar: Color32::from_rgb(13, 15, 18),
+        card: Color32::from_rgb(23, 26, 30),
+        raised: Color32::from_rgb(30, 34, 39),
+        hover: Color32::from_rgb(36, 40, 46),
+        sunken: Color32::from_rgb(12, 14, 16),
+        border: Color32::from_rgb(37, 41, 47),
+        text: Color32::from_rgb(222, 225, 230),
+        muted: Color32::from_rgb(140, 146, 155),
+        faint: Color32::from_rgb(92, 98, 107),
+        accent: Color32::from_rgb(122, 162, 247),
+        success: Color32::from_rgb(126, 196, 146),
+        danger: Color32::from_rgb(232, 112, 112),
+        gold: Color32::from_rgb(224, 192, 112),
+    },
+    Palette {
+        id: "discord",
+        label: "Discord",
+        light: false,
+        bg: Color32::from_rgb(49, 51, 56),
+        sidebar: Color32::from_rgb(30, 31, 34),
+        card: Color32::from_rgb(43, 45, 49),
+        raised: Color32::from_rgb(56, 58, 64),
+        hover: Color32::from_rgb(64, 66, 73),
+        sunken: Color32::from_rgb(24, 25, 28),
+        border: Color32::from_rgb(63, 66, 74),
+        text: Color32::from_rgb(242, 243, 245),
+        muted: Color32::from_rgb(181, 186, 193),
+        faint: Color32::from_rgb(130, 136, 145),
+        accent: Color32::from_rgb(88, 101, 242),
+        success: Color32::from_rgb(87, 242, 135),
+        danger: Color32::from_rgb(237, 66, 69),
+        gold: Color32::from_rgb(254, 231, 92),
+    },
+    Palette {
+        id: "minuit",
+        label: "Minuit",
+        light: false,
+        bg: Color32::from_rgb(11, 14, 20),
+        sidebar: Color32::from_rgb(8, 10, 15),
+        card: Color32::from_rgb(16, 21, 30),
+        raised: Color32::from_rgb(22, 29, 41),
+        hover: Color32::from_rgb(29, 38, 53),
+        sunken: Color32::from_rgb(7, 9, 13),
+        border: Color32::from_rgb(34, 44, 61),
+        text: Color32::from_rgb(224, 232, 244),
+        muted: Color32::from_rgb(138, 154, 178),
+        faint: Color32::from_rgb(86, 100, 122),
+        accent: Color32::from_rgb(94, 211, 243),
+        success: Color32::from_rgb(110, 212, 158),
+        danger: Color32::from_rgb(240, 108, 122),
+        gold: Color32::from_rgb(240, 200, 105),
+    },
+    Palette {
+        id: "foret",
+        label: "Forêt",
+        light: false,
+        bg: Color32::from_rgb(15, 22, 18),
+        sidebar: Color32::from_rgb(11, 16, 13),
+        card: Color32::from_rgb(21, 30, 25),
+        raised: Color32::from_rgb(28, 39, 33),
+        hover: Color32::from_rgb(35, 48, 41),
+        sunken: Color32::from_rgb(10, 14, 12),
+        border: Color32::from_rgb(41, 56, 47),
+        text: Color32::from_rgb(224, 234, 227),
+        muted: Color32::from_rgb(144, 165, 152),
+        faint: Color32::from_rgb(92, 112, 100),
+        accent: Color32::from_rgb(114, 210, 154),
+        success: Color32::from_rgb(134, 224, 156),
+        danger: Color32::from_rgb(232, 118, 112),
+        gold: Color32::from_rgb(228, 198, 116),
+    },
+    Palette {
+        id: "amethyste",
+        label: "Améthyste",
+        light: false,
+        bg: Color32::from_rgb(20, 16, 26),
+        sidebar: Color32::from_rgb(15, 12, 20),
+        card: Color32::from_rgb(28, 23, 36),
+        raised: Color32::from_rgb(36, 30, 47),
+        hover: Color32::from_rgb(45, 37, 58),
+        sunken: Color32::from_rgb(13, 10, 18),
+        border: Color32::from_rgb(53, 44, 69),
+        text: Color32::from_rgb(232, 226, 242),
+        muted: Color32::from_rgb(158, 148, 176),
+        faint: Color32::from_rgb(104, 95, 122),
+        accent: Color32::from_rgb(187, 146, 248),
+        success: Color32::from_rgb(126, 204, 158),
+        danger: Color32::from_rgb(238, 114, 134),
+        gold: Color32::from_rgb(234, 198, 118),
+    },
+    Palette {
+        id: "clair",
+        label: "Clair",
+        light: true,
+        bg: Color32::from_rgb(242, 244, 248),
+        sidebar: Color32::from_rgb(232, 235, 241),
+        card: Color32::from_rgb(255, 255, 255),
+        raised: Color32::from_rgb(238, 241, 246),
+        hover: Color32::from_rgb(228, 232, 240),
+        sunken: Color32::from_rgb(228, 231, 238),
+        border: Color32::from_rgb(206, 212, 222),
+        text: Color32::from_rgb(28, 32, 40),
+        muted: Color32::from_rgb(94, 102, 116),
+        faint: Color32::from_rgb(138, 146, 160),
+        accent: Color32::from_rgb(66, 114, 232),
+        success: Color32::from_rgb(42, 156, 92),
+        danger: Color32::from_rgb(212, 66, 66),
+        gold: Color32::from_rgb(186, 136, 24),
+    },
+];
+
+static ACTIVE_THEME: AtomicUsize = AtomicUsize::new(0);
+
+#[inline]
+pub fn palette() -> &'static Palette {
+    &APP_THEMES[ACTIVE_THEME.load(Ordering::Relaxed).min(APP_THEMES.len() - 1)]
+}
+
+pub fn set_app_theme(id: &str) {
+    let idx = APP_THEMES
+        .iter()
+        .position(|t| t.id == id)
+        .unwrap_or(0);
+    ACTIVE_THEME.store(idx, Ordering::Relaxed);
+}
+
+#[inline]
+pub fn bg() -> Color32 { palette().bg }
+#[inline]
+pub fn sidebar() -> Color32 { palette().sidebar }
+#[inline]
+pub fn card_bg() -> Color32 { palette().card }
+#[inline]
+pub fn raised() -> Color32 { palette().raised }
+#[inline]
+pub fn hover() -> Color32 { palette().hover }
+#[inline]
+pub fn sunken() -> Color32 { palette().sunken }
+#[inline]
+pub fn border() -> Color32 { palette().border }
+#[inline]
+pub fn text() -> Color32 { palette().text }
+#[inline]
+pub fn muted() -> Color32 { palette().muted }
+#[inline]
+pub fn faint() -> Color32 { palette().faint }
+#[inline]
+pub fn accent() -> Color32 { palette().accent }
+#[inline]
+pub fn success() -> Color32 { palette().success }
+#[inline]
+pub fn danger() -> Color32 { palette().danger }
+#[inline]
+pub fn gold() -> Color32 { palette().gold }
 
 pub fn accent_soft() -> Color32 {
-    Color32::from_rgba_unmultiplied(122, 162, 247, 30)
+    accent().gamma_multiply(0.15)
 }
 
 pub fn apply(ctx: &egui::Context) {
+    let pal = palette();
     let mut style = (*ctx.style()).clone();
     style.text_styles = [
         (
@@ -53,50 +222,54 @@ pub fn apply(ctx: &egui::Context) {
     style.spacing.combo_width = 150.0;
     style.spacing.scroll = egui::style::ScrollStyle::thin();
 
-    let mut v = egui::Visuals::dark();
-    v.panel_fill = BG;
-    v.window_fill = CARD;
-    v.window_stroke = Stroke::new(1.0f32, BORDER);
+    let mut v = if pal.light {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
+    v.panel_fill = pal.bg;
+    v.window_fill = pal.card;
+    v.window_stroke = Stroke::new(1.0f32, pal.border);
     v.window_corner_radius = CornerRadius::same(10);
     v.menu_corner_radius = CornerRadius::same(8);
     v.window_shadow = Shadow {
         offset: [0, 10],
         blur: 28,
         spread: 0,
-        color: Color32::from_black_alpha(140),
+        color: Color32::from_black_alpha(if pal.light { 45 } else { 140 }),
     };
     v.popup_shadow = Shadow {
         offset: [0, 6],
         blur: 16,
         spread: 0,
-        color: Color32::from_black_alpha(120),
+        color: Color32::from_black_alpha(if pal.light { 35 } else { 120 }),
     };
-    v.extreme_bg_color = SUNKEN;
-    v.faint_bg_color = CARD;
-    v.code_bg_color = SUNKEN;
-    v.hyperlink_color = ACCENT;
-    v.selection.bg_fill = Color32::from_rgba_unmultiplied(122, 162, 247, 70);
-    v.selection.stroke = Stroke::new(1.0f32, ACCENT);
-    v.error_fg_color = DANGER;
-    v.warn_fg_color = GOLD;
+    v.extreme_bg_color = pal.sunken;
+    v.faint_bg_color = pal.card;
+    v.code_bg_color = pal.sunken;
+    v.hyperlink_color = pal.accent;
+    v.selection.bg_fill = pal.accent.gamma_multiply(0.28);
+    v.selection.stroke = Stroke::new(1.0f32, pal.accent);
+    v.error_fg_color = pal.danger;
+    v.warn_fg_color = pal.gold;
 
     let r = CornerRadius::same(6);
     let w = &mut v.widgets;
-    w.noninteractive.bg_fill = CARD;
-    w.noninteractive.weak_bg_fill = CARD;
-    w.noninteractive.bg_stroke = Stroke::new(1.0f32, BORDER);
-    w.noninteractive.fg_stroke = Stroke::new(1.0f32, TEXT);
+    w.noninteractive.bg_fill = pal.card;
+    w.noninteractive.weak_bg_fill = pal.card;
+    w.noninteractive.bg_stroke = Stroke::new(1.0f32, pal.border);
+    w.noninteractive.fg_stroke = Stroke::new(1.0f32, pal.text);
     w.noninteractive.corner_radius = r;
     for (state, fill, stroke) in [
-        (&mut w.inactive, RAISED, BORDER),
-        (&mut w.hovered, HOVER, Color32::from_rgb(58, 64, 72)),
-        (&mut w.active, Color32::from_rgb(44, 50, 58), ACCENT),
-        (&mut w.open, HOVER, Color32::from_rgb(58, 64, 72)),
+        (&mut w.inactive, pal.raised, pal.border),
+        (&mut w.hovered, pal.hover, pal.accent.gamma_multiply(0.45)),
+        (&mut w.active, pal.hover, pal.accent),
+        (&mut w.open, pal.hover, pal.accent.gamma_multiply(0.45)),
     ] {
         state.bg_fill = fill;
         state.weak_bg_fill = fill;
         state.bg_stroke = Stroke::new(1.0f32, stroke);
-        state.fg_stroke = Stroke::new(1.0f32, TEXT);
+        state.fg_stroke = Stroke::new(1.0f32, pal.text);
         state.corner_radius = r;
         state.expansion = 0.0;
     }
@@ -107,16 +280,16 @@ pub fn apply(ctx: &egui::Context) {
 /// Carte : fond légèrement relevé, bordure fine.
 pub fn card() -> Frame {
     Frame::new()
-        .fill(CARD)
-        .stroke(Stroke::new(1.0f32, BORDER))
+        .fill(card_bg())
+        .stroke(Stroke::new(1.0f32, border()))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(16))
 }
 
 pub fn header(ui: &mut Ui, title: &str, subtitle: &str) {
-    ui.label(RichText::new(title).size(22.0).strong().color(TEXT));
+    ui.label(RichText::new(title).size(22.0).strong().color(text()));
     if !subtitle.is_empty() {
-        ui.label(RichText::new(subtitle).size(13.0).color(MUTED));
+        ui.label(RichText::new(subtitle).size(13.0).color(muted()));
     }
     ui.add_space(14.0);
 }
@@ -125,7 +298,7 @@ pub fn section(ui: &mut Ui, title: &str) {
     ui.label(
         RichText::new(title.to_uppercase())
             .size(11.0)
-            .color(FAINT)
+            .color(faint())
             .strong(),
     );
     ui.add_space(2.0);
@@ -150,7 +323,7 @@ pub fn progress_bar(ui: &mut Ui, ratio: f32, color: Color32) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 6.0), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(3), SUNKEN);
+    p.rect_filled(rect, CornerRadius::same(3), sunken());
     if ratio > 0.0 {
         let mut fill = rect;
         fill.set_width((rect.width() * ratio.clamp(0.0, 1.0)).max(6.0));
@@ -165,9 +338,9 @@ pub fn stat_tile(ui: &mut Ui, label: &str, value: &str, width: f32) {
         .show(ui, |ui| {
             ui.set_width(width - 30.0);
             ui.vertical(|ui| {
-                ui.label(RichText::new(label).size(11.5).color(MUTED));
+                ui.label(RichText::new(label).size(11.5).color(muted()));
                 ui.add(
-                    egui::Label::new(RichText::new(value).size(18.0).strong().color(TEXT))
+                    egui::Label::new(RichText::new(value).size(18.0).strong().color(text()))
                         .truncate(),
                 )
                 .on_hover_text(value);
@@ -179,8 +352,8 @@ pub fn stat_tile(ui: &mut Ui, label: &str, value: &str, width: f32) {
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
     let mut changed = false;
     Frame::new()
-        .fill(SUNKEN)
-        .stroke(Stroke::new(1.0f32, BORDER))
+        .fill(sunken())
+        .stroke(Stroke::new(1.0f32, border()))
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::same(3))
         .show(ui, |ui| {
@@ -188,18 +361,18 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
             ui.horizontal(|ui| {
                 for (option, label) in options {
                     let selected = *value == *option;
-                    let text =
+                    let label_text =
                         RichText::new(*label)
                             .size(13.0)
-                            .color(if selected { TEXT } else { MUTED });
-                    let button = egui::Button::new(text)
+                            .color(if selected { text() } else { muted() });
+                    let button = egui::Button::new(label_text)
                         .fill(if selected {
-                            RAISED
+                            raised()
                         } else {
                             Color32::TRANSPARENT
                         })
                         .stroke(if selected {
-                            Stroke::new(1.0f32, BORDER)
+                            Stroke::new(1.0f32, border())
                         } else {
                             Stroke::NONE
                         })
@@ -217,15 +390,15 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
 /// Interrupteur sous forme de pastille.
 pub fn toggle_chip(ui: &mut Ui, value: &mut bool, label: &str) -> Response {
     let on = *value;
-    let text = RichText::new(if on {
+    let chip_text = RichText::new(if on {
         format!("✔ {label}")
     } else {
         label.to_owned()
     })
     .size(13.0)
-    .color(if on { ACCENT } else { MUTED });
+    .color(if on { accent() } else { muted() });
     let resp = ui.add(
-        egui::Button::new(text)
+        egui::Button::new(chip_text)
             .fill(if on {
                 accent_soft()
             } else {
@@ -234,9 +407,9 @@ pub fn toggle_chip(ui: &mut Ui, value: &mut bool, label: &str) -> Response {
             .stroke(Stroke::new(
                 1.0f32,
                 if on {
-                    ACCENT.gamma_multiply(0.5)
+                    accent().gamma_multiply(0.5)
                 } else {
-                    BORDER
+                    border()
                 },
             ))
             .corner_radius(CornerRadius::same(255))
@@ -256,7 +429,7 @@ pub fn primary_button(ui: &mut Ui, label: &str) -> Response {
                 .color(Color32::from_rgb(14, 18, 26))
                 .strong(),
         )
-        .fill(ACCENT)
+        .fill(accent())
         .stroke(Stroke::NONE)
         .min_size(egui::vec2(96.0, 32.0)),
     )
@@ -264,9 +437,9 @@ pub fn primary_button(ui: &mut Ui, label: &str) -> Response {
 
 pub fn danger_button(ui: &mut Ui, label: &str) -> Response {
     ui.add(
-        egui::Button::new(RichText::new(label).color(DANGER))
-            .fill(DANGER.gamma_multiply(0.08))
-            .stroke(Stroke::new(1.0f32, DANGER.gamma_multiply(0.35))),
+        egui::Button::new(RichText::new(label).color(danger()))
+            .fill(danger().gamma_multiply(0.08))
+            .stroke(Stroke::new(1.0f32, danger().gamma_multiply(0.35))),
     )
 }
 
@@ -284,7 +457,7 @@ pub fn paint_icon(ui: &Ui, icons: &Icons, name: &str, rect: Rect) {
             Color32::WHITE,
         );
     } else {
-        p.rect_filled(rect, CornerRadius::same(6), RAISED);
+        p.rect_filled(rect, CornerRadius::same(6), raised());
         let initial = name
             .chars()
             .find(|c| c.is_alphanumeric())
@@ -295,7 +468,7 @@ pub fn paint_icon(ui: &Ui, icons: &Icons, name: &str, rect: Rect) {
             Align2::CENTER_CENTER,
             initial,
             FontId::proportional(rect.height() * 0.42),
-            FAINT,
+            faint(),
         );
     }
 }
@@ -328,7 +501,7 @@ impl Row<'_> {
         if self.selected {
             p.rect_filled(rect, CornerRadius::same(7), accent_soft());
         } else if resp.hovered() {
-            p.rect_filled(rect, CornerRadius::same(7), RAISED);
+            p.rect_filled(rect, CornerRadius::same(7), raised());
         }
         let icon_size = (self.height - 12.0).min(32.0);
         let icon = Rect::from_min_size(
@@ -349,9 +522,9 @@ impl Row<'_> {
             self.name,
             FontId::proportional(14.0),
             if self.selected {
-                TEXT
+                text()
             } else {
-                TEXT.gamma_multiply(0.92)
+                text().gamma_multiply(0.92)
             },
             max_w,
         );
@@ -363,12 +536,12 @@ impl Row<'_> {
             rect.center().y
         };
         let first_row = title.rows.first().map(|r| r.rect.height()).unwrap_or(16.0);
-        p.galley(egui::pos2(x, title_y - first_row / 2.0), title, TEXT);
+        p.galley(egui::pos2(x, title_y - first_row / 2.0), title, text());
         if two_lines {
-            let sub = truncated(ui, self.subtitle, FontId::proportional(11.5), MUTED, max_w);
+            let sub = truncated(ui, self.subtitle, FontId::proportional(11.5), muted(), max_w);
             let h = sub.size().y;
             ui.painter()
-                .galley(egui::pos2(x, rect.center().y + 9.0 - h / 2.0), sub, MUTED);
+                .galley(egui::pos2(x, rect.center().y + 9.0 - h / 2.0), sub, muted());
         }
         let p = ui.painter();
         if !self.right_top.is_empty() {
@@ -384,7 +557,7 @@ impl Row<'_> {
                 Align2::RIGHT_CENTER,
                 self.right_top,
                 FontId::monospace(12.5),
-                TEXT.gamma_multiply(0.9),
+                text().gamma_multiply(0.9),
             );
         }
         if !self.right_bottom.is_empty() {
