@@ -11,7 +11,7 @@ use eframe::egui::{
 const PAGES: [(Page, &str); 6] = [
     (Page::Encyclopedia, "Encyclopedia"),
     (Page::Completionist, "Collection"),
-    (Page::Tracker, "Drops & RNG"),
+    (Page::Tracker, "Tracker"),
     (Page::Profile, "Profile & Badges"),
     (Page::Games, "Higher or Lower"),
     (Page::Settings, "Settings"),
@@ -641,6 +641,12 @@ impl App {
     // ------------------------------------------------------------------
 
     fn update_detail_image(&mut self, ctx: &egui::Context) {
+        if self.save.image_mode == "none" {
+            self.image_frames.clear();
+            self.image_texture = None;
+            self.image_status.clear();
+            return;
+        }
         let selected_name = self
             .data
             .ores
@@ -726,7 +732,7 @@ impl App {
                 &self.image_inflight,
             );
         }
-        if self.image_frames.len() > 1 {
+        if self.image_frames.len() > 1 && self.save.image_mode != "static" {
             if Instant::now() >= self.image_deadline {
                 self.image_frame = (self.image_frame + 1) % self.image_frames.len();
                 let frame = &self.image_frames[self.image_frame];
@@ -791,6 +797,9 @@ impl App {
     }
 
     fn prefetch_images(&self, ctx: &egui::Context, ids: &[usize]) {
+        if self.save.image_mode == "none" {
+            return;
+        }
         let tier_centers = rarity_tier_centers(&self.data);
         let mut rare_first = ids.to_vec();
         rare_first.sort_by(|a, b| {
@@ -1011,38 +1020,49 @@ impl App {
             return;
         };
         let width = ui.available_width();
-        Frame::new()
-            .fill(t::sunken())
-            .corner_radius(CornerRadius::same(8))
-            .inner_margin(Margin::same(14))
-            .show(ui, |ui| {
-                ui.set_width(width - 28.0);
-                ui.vertical_centered(|ui| {
-                    let max = egui::vec2((width - 28.0).min(300.0), 190.0);
-                    if let Some(texture) = &self.image_texture {
-                        let size = texture.size_vec2();
-                        let scale = (max.x / size.x).min(max.y / size.y);
-                        ui.add(egui::Image::new(texture).fit_to_exact_size(size * scale));
-                    } else {
-                        ui.add_space(30.0);
-                        t::ore_icon(ui, &self.icons, &o.name, 96.0);
-                        ui.add_space(8.0);
-                        let status = if self.image_status.starts_with("Loading") {
-                            "Loading image…"
+        if self.save.image_mode != "none" {
+            Frame::new()
+                .fill(t::sunken())
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::same(14))
+                .show(ui, |ui| {
+                    ui.set_width(width - 28.0);
+                    ui.vertical_centered(|ui| {
+                        let max = egui::vec2((width - 28.0).min(300.0), 190.0);
+                        if let Some(texture) = &self.image_texture {
+                            let size = texture.size_vec2();
+                            let scale = (max.x / size.x).min(max.y / size.y);
+                            ui.add(egui::Image::new(texture).fit_to_exact_size(size * scale));
                         } else {
-                            self.image_status.as_str()
-                        };
-                        ui.label(RichText::new(status).size(11.5).color(t::faint()));
-                        ui.add_space(20.0);
-                    }
+                            ui.add_space(30.0);
+                            t::ore_icon(ui, &self.icons, &o.name, 96.0);
+                            ui.add_space(8.0);
+                            let status = if self.image_status.starts_with("Loading") {
+                                "Loading image…"
+                            } else {
+                                self.image_status.as_str()
+                            };
+                            ui.label(RichText::new(status).size(11.5).color(t::faint()));
+                            ui.add_space(20.0);
+                        }
+                    });
                 });
-            });
-        ui.add_space(16.0);
-        ui.label(RichText::new(&o.name).size(22.0).strong().color(t::text()));
-        ui.horizontal(|ui| {
-            let tier = displayed_tier(&o);
+            ui.add_space(16.0);
+        }
+        let tier = displayed_tier(&o);
+        if let Some((c1, c2)) = t::tier_gradient(tier) {
+            ui.label(t::gradient_layout_job(
+                &o.name,
+                FontId::proportional(22.0),
+                c1,
+                c2,
+            ));
+        } else {
+            ui.label(RichText::new(&o.name).size(22.0).strong().color(t::text()));
+        }
+        ui.horizontal_wrapped(|ui| {
             if !tier.is_empty() {
-                t::tier_chip(ui, tier);
+                t::tier_badge(ui, tier, tier_color(tier));
             }
             ui.label(RichText::new(format!("{} · {}", o.world, o.layer)).color(t::muted()));
         });
@@ -1655,14 +1675,14 @@ impl App {
                             .contains(&query))
             })
             .collect();
-        let (cols, col_w) = grid(ui.available_width(), 270.0, 8.0);
+        let (cols, col_w) = grid(ui.available_width(), 290.0, 8.0);
         let rows = entries.len().div_ceil(cols);
         let mut toggles = Vec::new();
-        ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
         ScrollArea::vertical()
             .id_salt("comp-list")
             .auto_shrink([false, false])
-            .show_rows(ui, 46.0, rows, |ui, range| {
+            .show_rows(ui, 54.0, rows, |ui, range| {
                 for r in range {
                     ui.horizontal(|ui| {
                         for c in 0..cols {
@@ -1678,12 +1698,25 @@ impl App {
                                 (false, true) => "🌌 · ",
                                 (false, false) => "",
                             };
-                            ui.allocate_ui(egui::vec2(col_w, 46.0), |ui| {
-                                let sub = format!(
-                                    "{variant_tag}{} · {}",
-                                    entry.world,
-                                    entry.layers.join(" · ")
-                                );
+                            let obtained_str = if checked {
+                                self.save
+                                    .completed_at
+                                    .get(&entry.key)
+                                    .filter(|ts| !ts.is_empty())
+                                    .map(|ts| format!("Obtenu le {}", format_obtained_timestamp(ts)))
+                            } else {
+                                None
+                            };
+                            ui.allocate_ui(egui::vec2(col_w, 54.0), |ui| {
+                                let sub = if let Some(ref ts) = obtained_str {
+                                    format!("{variant_tag}{} · {ts}", entry.world)
+                                } else {
+                                    format!(
+                                        "{variant_tag}{} · {}",
+                                        entry.world,
+                                        entry.layers.join(" · ")
+                                    )
+                                };
                                 let resp = Row {
                                     name: &entry.name,
                                     subtitle: &sub,
@@ -1691,7 +1724,7 @@ impl App {
                                     right_bottom: "",
                                     right_bottom_color: t::muted(),
                                     selected: checked,
-                                    height: 46.0,
+                                    height: 54.0,
                                 }
                                 .show(ui, &self.icons);
                                 paint_check(ui, resp.rect, checked);
@@ -1716,14 +1749,14 @@ impl App {
     }
 
     // ------------------------------------------------------------------
-    // Drops & RNG Calculator
+    // Tracker (Discord Drop Cards)
     // ------------------------------------------------------------------
 
     fn tracker(&mut self, ui: &mut Ui) {
         t::header(
             ui,
-            "Drops & RNG",
-            "Real Discord drop history, mining stats, and Dry / RNG probability calculator.",
+            "Tracker",
+            "Live feed of your tracked Discord drops styled like Discord embeds.",
         );
 
         let rarest_str = self
@@ -1763,283 +1796,281 @@ impl App {
         }
         ui.add_space(12.0);
 
+        ui.horizontal_wrapped(|ui| {
+            search_field(
+                ui,
+                &mut self.drop_search,
+                "Search drops (ore, world, event, loadout)…",
+            );
+            if self.discord_configured() {
+                let ctx = ui.ctx().clone();
+                if ui
+                    .add_enabled(
+                        !self.discord_syncing,
+                        egui::Button::new(if self.discord_syncing {
+                            "Syncing…"
+                        } else {
+                            "Sync Now"
+                        }),
+                    )
+                    .clicked()
+                {
+                    self.start_discord_sync(&ctx, discord::SyncMode::Incremental);
+                }
+                if !self.discord_status.is_empty() {
+                    let color = if self.discord_error {
+                        t::danger()
+                    } else {
+                        t::muted()
+                    };
+                    ui.label(RichText::new(&self.discord_status).size(12.0).color(color));
+                }
+            }
+        });
+        ui.add_space(10.0);
+
+        if self.save.discord_drops.is_empty() {
+            t::card().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new(
+                        "No Discord drops tracked yet. Configure your bot in Settings → Discord Tracker and run Sync Full History.",
+                    )
+                    .color(t::muted()),
+                );
+            });
+            return;
+        }
+
+        let ore_tiers: HashMap<String, String> = self
+            .data
+            .ores
+            .iter()
+            .map(|o| (completion_key(&o.world, &o.name), displayed_tier(o).to_owned()))
+            .collect();
+
+        let dq = self.drop_search.trim().to_lowercase();
+        let filtered: Vec<&discord::DiscordDrop> = self
+            .save
+            .discord_drops
+            .iter()
+            .filter(|d| {
+                dq.is_empty()
+                    || format!(
+                        "{} {} {} {} {}",
+                        d.ore_name,
+                        d.world,
+                        d.variant.label(),
+                        d.event,
+                        d.loadout
+                    )
+                    .to_lowercase()
+                    .contains(&dq)
+            })
+            .collect();
+
+        if filtered.is_empty() {
+            t::card().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new("No drops match your search.").color(t::muted()));
+            });
+            return;
+        }
+
+        let (card_cols, card_w) = grid(ui.available_width(), 380.0, 12.0);
         ScrollArea::vertical()
-            .id_salt("tracker-scroll")
+            .id_salt("tracker-cards")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                // RNG / Dry Calculator
-                t::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    t::section(ui, "RNG / Dry Calculator");
-                    if self.data.ores.is_empty() {
-                        ui.label(RichText::new("Load a workbook first.").color(t::muted()));
-                    } else {
-                        if self.rng_selected_ore >= self.data.ores.len() {
-                            self.rng_selected_ore = 0;
+                ui.spacing_mut().item_spacing = egui::vec2(12.0, 10.0);
+                for chunk in filtered.chunks(card_cols) {
+                    ui.horizontal_top(|ui| {
+                        for drop in chunk {
+                            let tier = ore_tiers
+                                .get(&drop.ore_key)
+                                .map(String::as_str)
+                                .unwrap_or("");
+                            self.paint_discord_drop_card(ui, drop, tier, card_w);
                         }
-                        let q = self.rng_ore_search.trim().to_lowercase();
+                    });
+                }
+            });
+    }
+
+    fn paint_discord_drop_card(
+        &self,
+        ui: &mut Ui,
+        drop: &discord::DiscordDrop,
+        tier: &str,
+        width: f32,
+    ) {
+        let stripe_gradient = match drop.variant {
+            discord::Variant::Ionized => Some((
+                Color32::from_rgb(0xFF, 0xE6, 0x00),
+                Color32::from_rgb(0x9C, 0xFF, 0x00),
+            )),
+            discord::Variant::Spectral => Some((
+                Color32::from_rgb(0xB4, 0x7A, 0xFF),
+                Color32::from_rgb(0x55, 0xCC, 0xFF),
+            )),
+            discord::Variant::Normal => t::tier_gradient(tier),
+        };
+        let stripe_color = match drop.variant {
+            discord::Variant::Ionized => Color32::from_rgb(0xE8, 0xFF, 0x1A),
+            discord::Variant::Spectral => Color32::from_rgb(0xB4, 0x7A, 0xFF),
+            discord::Variant::Normal => {
+                if tier.is_empty() {
+                    t::accent()
+                } else {
+                    tier_color(tier)
+                }
+            }
+        };
+
+        let frame_resp = Frame::new()
+            .fill(t::card_bg())
+            .stroke(Stroke::new(1.0f32, t::border()))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(Margin {
+                left: 16,
+                right: 14,
+                top: 12,
+                bottom: 12,
+            })
+            .show(ui, |ui| {
+                ui.set_width((width - 32.0).max(200.0));
+                // Header: icon + title + variant + tier + timestamp
+                ui.horizontal(|ui| {
+                    t::ore_icon(ui, &self.icons, &drop.ore_name, 34.0);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
                         ui.horizontal_wrapped(|ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.rng_ore_search)
-                                    .hint_text("Filter ore…")
-                                    .desired_width(170.0),
-                            );
-                            let selected_label = {
-                                let o = &self.data.ores[self.rng_selected_ore];
-                                format!("{} ({})", o.name, o.world)
+                            let prefix = match drop.variant {
+                                discord::Variant::Normal => "",
+                                discord::Variant::Ionized => "Ionized ",
+                                discord::Variant::Spectral => "Spectral ",
                             };
-                            egui::ComboBox::from_id_salt("rng-ore-combo")
-                                .selected_text(selected_label)
-                                .width(240.0)
-                                .show_ui(ui, |ui| {
-                                    for (idx, o) in self.data.ores.iter().enumerate() {
-                                        if q.is_empty()
-                                            || o.name.to_lowercase().contains(&q)
-                                            || o.world.to_lowercase().contains(&q)
-                                        {
-                                            ui.selectable_value(
-                                                &mut self.rng_selected_ore,
-                                                idx,
-                                                format!(
-                                                    "{} ({}) · {}",
-                                                    o.name,
-                                                    o.world,
-                                                    Self::rarity(o.rarity)
-                                                ),
-                                            );
-                                        }
-                                    }
-                                });
-                            let mut var = self.rng_variant;
-                            if t::segmented(
-                                ui,
-                                &mut var,
-                                &[
-                                    (discord::Variant::Normal, "Normal"),
-                                    (discord::Variant::Ionized, "⚡ Ionized"),
-                                    (discord::Variant::Spectral, "🌌 Spectral"),
-                                ],
-                            ) {
-                                self.rng_variant = var;
-                            }
-                        });
-                        ui.add_space(8.0);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new("Blocks mined:").color(t::muted()));
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.rng_blocks_input)
-                                    .desired_width(140.0)
-                                    .hint_text("e.g. 25000000"),
-                            );
-                            if self.save.max_blocks_mined > 0
-                                && ui.button("Use Discord total").clicked()
-                            {
-                                self.rng_blocks_input = self.save.max_blocks_mined.to_string();
-                            }
-                            ui.add_space(10.0);
-                            ui.label(RichText::new("Luck:").color(t::muted()));
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.rng_luck_input)
-                                    .desired_width(60.0)
-                                    .hint_text("1"),
-                            );
-                            ui.label(RichText::new("×").color(t::muted()));
-                        });
-                        ui.add_space(10.0);
-
-                        let ore = &self.data.ores[self.rng_selected_ore];
-                        let base_denom = match self.rng_variant {
-                            discord::Variant::Normal => ore.rarity,
-                            discord::Variant::Ionized => {
-                                ionized_rarity(ore).unwrap_or(ore.rarity)
-                            }
-                            discord::Variant::Spectral => {
-                                spectral_rarity(ore).unwrap_or(ore.rarity)
-                            }
-                        }
-                        .max(1.0);
-                        let luck = self
-                            .rng_luck_input
-                            .trim()
-                            .replace(',', ".")
-                            .parse::<f64>()
-                            .ok()
-                            .filter(|v| *v > 0.0)
-                            .unwrap_or(1.0);
-                        let eff_denom = (base_denom / luck).max(1.0);
-                        let blocks: f64 = self
-                            .rng_blocks_input
-                            .chars()
-                            .filter(|c| c.is_ascii_digit())
-                            .collect::<String>()
-                            .parse::<f64>()
-                            .unwrap_or(0.0);
-                        let expected = blocks / eff_denom;
-                        // 1 - (1 - 1/N)^k computed accurately without underflow
-                        let p_drop = if eff_denom <= 1.0 {
-                            if blocks > 0.0 { 1.0 } else { 0.0 }
-                        } else {
-                            let log_miss = blocks * (-1.0 / eff_denom).ln_1p();
-                            (-log_miss.exp_m1()).clamp(0.0, 1.0)
-                        };
-                        let pct = p_drop * 100.0;
-                        let dry_pct = (1.0 - p_drop) * 100.0;
-
-                        let b50 = (eff_denom * 2.0_f64.ln()).ceil() as u64;
-                        let b90 = (eff_denom * 10.0_f64.ln()).ceil() as u64;
-                        let b99 = (eff_denom * 100.0_f64.ln()).ceil() as u64;
-
-                        Frame::new()
-                            .fill(t::sunken())
-                            .corner_radius(CornerRadius::same(8))
-                            .inner_margin(Margin::same(12))
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal_wrapped(|ui| {
-                                    t::ore_icon(ui, &self.icons, &ore.name, 28.0);
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{} ({})",
-                                            ore.name,
-                                            self.rng_variant.label()
-                                        ))
-                                        .size(15.0)
+                            let full_title = format!("{prefix}{}", drop.ore_name);
+                            if let Some((c1, c2)) = t::tier_gradient(tier) {
+                                ui.label(t::gradient_layout_job(
+                                    &full_title,
+                                    FontId::proportional(15.5),
+                                    c1,
+                                    c2,
+                                ));
+                            } else {
+                                ui.label(
+                                    RichText::new(full_title)
+                                        .size(15.5)
                                         .strong()
                                         .color(t::text()),
-                                    );
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "Effective odds: {}",
-                                            Self::rarity(eff_denom)
-                                        ))
-                                        .size(13.0)
-                                        .color(t::muted()),
-                                    );
-                                });
-                                ui.add_space(6.0);
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(
-                                        RichText::new(format!("{pct:.2}% chance of ≥ 1 drop"))
-                                            .size(16.0)
-                                            .strong()
-                                            .color(t::accent()),
-                                    );
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "· Expected: {expected:.2} drops · Still dry? You're in the unluckiest {dry_pct:.1}%"
-                                        ))
-                                        .size(12.5)
-                                        .color(t::muted()),
-                                    );
-                                });
-                                ui.add_space(4.0);
-                                t::progress_bar(ui, p_drop as f32, t::accent());
-                                ui.add_space(6.0);
+                                );
+                            }
+                            if !tier.is_empty() {
+                                t::tier_badge(ui, tier, tier_color(tier));
+                            }
+                            if drop.variant != discord::Variant::Normal {
+                                let vcolor = if drop.variant == discord::Variant::Ionized {
+                                    Color32::from_rgb(245, 200, 65)
+                                } else {
+                                    Color32::from_rgb(175, 130, 255)
+                                };
+                                Frame::new()
+                                    .fill(vcolor.gamma_multiply(0.14))
+                                    .stroke(Stroke::new(1.0f32, vcolor.gamma_multiply(0.45)))
+                                    .corner_radius(CornerRadius::same(5))
+                                    .inner_margin(Margin::symmetric(6, 1))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(drop.variant.badge())
+                                                .size(11.0)
+                                                .strong()
+                                                .color(vcolor),
+                                        );
+                                    });
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&drop.world).size(12.5).color(t::muted()));
+                            if !drop.timestamp.is_empty() {
                                 ui.label(
                                     RichText::new(format!(
-                                        "Milestones →  50%: {} blocks   ·   90%: {} blocks   ·   99%: {} blocks",
-                                        format_u64_grouped(b50),
-                                        format_u64_grouped(b90),
-                                        format_u64_grouped(b99),
+                                        "·  Obtenu le {}",
+                                        format_obtained_timestamp(&drop.timestamp)
                                     ))
-                                    .size(12.0)
+                                    .size(11.5)
                                     .color(t::faint()),
                                 );
-                            });
-                    }
-                });
-
-                ui.add_space(12.0);
-
-                // Discord Drop History
-                t::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        t::section(ui, "Discord Drop History");
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if self.discord_configured() {
-                                let ctx = ui.ctx().clone();
-                                if ui
-                                    .add_enabled(
-                                        !self.discord_syncing,
-                                        egui::Button::new(if self.discord_syncing {
-                                            "Syncing…"
-                                        } else {
-                                            "Sync Now"
-                                        }),
-                                    )
-                                    .clicked()
-                                {
-                                    self.start_discord_sync(&ctx, discord::SyncMode::Incremental);
-                                }
                             }
                         });
                     });
-                    if self.save.discord_drops.is_empty() {
+                });
+
+                ui.add_space(10.0);
+
+                // Discord-like 3-column fields: Rarity | Blocks Mined | Event
+                let col_w = ((width - 48.0) / 3.0).max(70.0);
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_min_width(col_w);
+                        ui.label(RichText::new("Rarity").size(11.5).strong().color(t::muted()));
                         ui.label(
-                            RichText::new(
-                                "No Discord drops recorded yet. Configure your bot in Settings → Discord Tracker and run Sync Full History.",
-                            )
-                            .color(t::muted()),
+                            RichText::new(&drop.rarity_text)
+                                .size(13.0)
+                                .monospace()
+                                .color(t::text()),
                         );
-                    } else {
-                        ui.add_space(4.0);
-                        search_field(
-                            ui,
-                            &mut self.drop_search,
-                            "Filter drops by ore, world, event, loadout…",
-                        );
-                        ui.add_space(8.0);
-                        let dq = self.drop_search.trim().to_lowercase();
-                        for drop in self.save.discord_drops.iter().filter(|d| {
-                            dq.is_empty()
-                                || format!(
-                                    "{} {} {} {} {}",
-                                    d.ore_name,
-                                    d.world,
-                                    d.variant.label(),
-                                    d.event,
-                                    d.loadout
-                                )
-                                .to_lowercase()
-                                .contains(&dq)
-                        }) {
-                            let mut meta_parts = vec![drop.world.clone()];
-                            if !drop.event.is_empty() {
-                                meta_parts.push(format!("Event: {}", drop.event));
-                            }
-                            if let Some(bm) = drop.blocks_mined {
-                                meta_parts.push(format!("{} mined", format_u64_grouped(bm)));
-                            }
-                            if !drop.loadout.is_empty() {
-                                meta_parts.push(drop.loadout.clone());
-                            }
-                            let sub = meta_parts.join(" · ");
-                            let title = if drop.variant == discord::Variant::Normal {
-                                drop.ore_name.clone()
-                            } else {
-                                format!("{}  {}", drop.ore_name, drop.variant.badge())
-                            };
-                            let badge_color = match drop.variant {
-                                discord::Variant::Normal => t::muted(),
-                                discord::Variant::Ionized => Color32::from_rgb(245, 200, 65),
-                                discord::Variant::Spectral => Color32::from_rgb(175, 130, 255),
-                            };
-                            let date_short = drop.timestamp.get(..10).unwrap_or("");
-                            Row {
-                                name: &title,
-                                subtitle: &sub,
-                                right_top: &drop.rarity_text,
-                                right_bottom: date_short,
-                                right_bottom_color: badge_color,
-                                selected: false,
-                                height: 46.0,
-                            }
-                            .show(ui, &self.icons);
-                        }
+                    });
+                    if let Some(bm) = drop.blocks_mined {
+                        ui.vertical(|ui| {
+                            ui.set_min_width(col_w);
+                            ui.label(
+                                RichText::new("Blocks Mined")
+                                    .size(11.5)
+                                    .strong()
+                                    .color(t::muted()),
+                            );
+                            ui.label(
+                                RichText::new(format_u64_grouped(bm))
+                                    .size(13.0)
+                                    .monospace()
+                                    .color(t::text()),
+                            );
+                        });
+                    }
+                    if !drop.event.is_empty() {
+                        ui.vertical(|ui| {
+                            ui.set_min_width(col_w);
+                            ui.label(RichText::new("Event").size(11.5).strong().color(t::muted()));
+                            ui.label(RichText::new(&drop.event).size(13.0).color(t::text()));
+                        });
                     }
                 });
+
+                // Loadout footer (like Discord embed)
+                if !drop.loadout.is_empty() {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Loadout").size(11.5).strong().color(t::muted()));
+                    ui.label(
+                        RichText::new(&drop.loadout)
+                            .size(12.0)
+                            .color(t::text().gamma_multiply(0.88)),
+                    );
+                }
             });
+
+        // Paint left Discord embed accent stripe
+        let r = frame_resp.response.rect;
+        let stripe = Rect::from_min_max(
+            egui::pos2(r.left() + 1.0, r.top() + 3.0),
+            egui::pos2(r.left() + 5.0, r.bottom() - 3.0),
+        );
+        if let Some((c1, c2)) = stripe_gradient {
+            t::paint_gradient_bar(ui, stripe, c1, c2, true);
+        } else {
+            ui.painter()
+                .rect_filled(stripe, CornerRadius::same(2), stripe_color);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -2892,6 +2923,54 @@ impl App {
                             }
                         }
                     });
+                });
+                ui.add_space(10.0);
+                t::card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    t::section(ui, "Images & Performance");
+                    ui.label(
+                        RichText::new(
+                            "Choose how block images and animated GIFs are displayed.",
+                        )
+                        .size(12.5)
+                        .color(t::muted()),
+                    );
+                    ui.add_space(8.0);
+                    let mut mode = match self.save.image_mode.as_str() {
+                        "none" => "none",
+                        "static" => "static",
+                        _ => "classic",
+                    };
+                    if t::segmented(
+                        ui,
+                        &mut mode,
+                        &[
+                            ("classic", "Classic (Animated GIFs)"),
+                            ("static", "Static GIFs"),
+                            ("none", "No Images (Fastest)"),
+                        ],
+                    ) {
+                        self.save.image_mode = mode.to_owned();
+                        t::set_images_enabled(mode != "none");
+                        if mode == "none" {
+                            self.image_frames.clear();
+                            self.image_texture = None;
+                            self.image_status.clear();
+                        } else if mode == "static" && !self.image_frames.is_empty() {
+                            self.image_frame = 0;
+                            let frame = &self.image_frames[0];
+                            if let Some(tex) = &mut self.image_texture {
+                                tex.set(
+                                    egui::ColorImage::from_rgba_unmultiplied(
+                                        frame.size,
+                                        &frame.rgba,
+                                    ),
+                                    Default::default(),
+                                );
+                            }
+                        }
+                        self.persist();
+                    }
                 });
                 ui.add_space(10.0);
                 t::card().show(ui, |ui| {

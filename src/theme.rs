@@ -5,7 +5,17 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Margin, Rect, Response,
     RichText, Sense, Shadow, Stroke, TextStyle, Ui, Vec2,
 };
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+static IMAGES_ENABLED: AtomicBool = AtomicBool::new(true);
+
+pub fn set_images_enabled(enabled: bool) {
+    IMAGES_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+pub fn images_enabled() -> bool {
+    IMAGES_ENABLED.load(Ordering::Relaxed)
+}
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -302,20 +312,6 @@ pub fn section(ui: &mut Ui, title: &str) {
     ui.add_space(2.0);
 }
 
-/// Petite étiquette de tier colorée.
-pub fn tier_chip(ui: &mut Ui, tier: &str) -> Response {
-    let color = super::tier_color(tier);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(tier.to_owned(), FontId::proportional(11.5), color);
-    let size = galley.size() + egui::vec2(14.0, 6.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
-    let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(255), color.gamma_multiply(0.14));
-    p.galley(rect.center() - galley.size() / 2.0, galley, color);
-    resp
-}
-
 /// Barre de progression fine.
 pub fn progress_bar(ui: &mut Ui, ratio: f32, color: Color32) {
     let width = ui.available_width();
@@ -444,7 +440,7 @@ pub fn danger_button(ui: &mut Ui, label: &str) -> Response {
 /// Dessine l'icône d'un minerai (ou une vignette neutre en attendant).
 pub fn paint_icon(ui: &Ui, icons: &Icons, name: &str, rect: Rect) {
     let p = ui.painter();
-    if let Some(texture) = icons.get(name) {
+    if let Some(texture) = images_enabled().then(|| icons.get(name)).flatten() {
         let size = texture.size_vec2();
         let scale = (rect.width() / size.x).min(rect.height() / size.y);
         let draw = Rect::from_center_size(rect.center(), size * scale);
@@ -468,6 +464,108 @@ pub fn paint_icon(ui: &Ui, icons: &Icons, name: &str, rect: Rect) {
             FontId::proportional(rect.height() * 0.42),
             faint(),
         );
+    }
+}
+
+pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| -> u8 { (x as f32 + (y as f32 - x as f32) * t).round() as u8 };
+    Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
+}
+
+pub fn tier_gradient(tier: &str) -> Option<(Color32, Color32)> {
+    match tier {
+        "Imaginary" => Some((
+            Color32::from_rgb(0xFF, 0xE8, 0x9E),
+            Color32::from_rgb(0xC4, 0xE1, 0xFF),
+        )),
+        "Zenith" => Some((
+            Color32::from_rgb(0x38, 0xFF, 0x19),
+            Color32::from_rgb(0xFF, 0x19, 0xFF),
+        )),
+        _ => None,
+    }
+}
+
+pub fn gradient_layout_job(
+    text_str: &str,
+    font: FontId,
+    c1: Color32,
+    c2: Color32,
+) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let chars: Vec<char> = text_str.chars().collect();
+    let denom = chars.len().saturating_sub(1).max(1) as f32;
+    for (i, ch) in chars.into_iter().enumerate() {
+        let color = lerp_color(c1, c2, i as f32 / denom);
+        let mut buf = [0u8; 4];
+        job.append(
+            ch.encode_utf8(&mut buf),
+            0.0,
+            egui::TextFormat::simple(font.clone(), color),
+        );
+    }
+    job
+}
+
+pub fn paint_gradient_bar(ui: &Ui, rect: Rect, c1: Color32, c2: Color32, vertical: bool) {
+    let p = ui.painter();
+    let steps = 16usize;
+    for i in 0..steps {
+        let t0 = i as f32 / steps as f32;
+        let t1 = (i + 1) as f32 / steps as f32;
+        let color = lerp_color(c1, c2, (t0 + t1) * 0.5);
+        let seg = if vertical {
+            Rect::from_min_max(
+                egui::pos2(rect.left(), rect.top() + rect.height() * t0),
+                egui::pos2(rect.right(), rect.top() + rect.height() * t1 + 0.5),
+            )
+        } else {
+            Rect::from_min_max(
+                egui::pos2(rect.left() + rect.width() * t0, rect.top()),
+                egui::pos2(rect.left() + rect.width() * t1 + 0.5, rect.bottom()),
+            )
+        };
+        p.rect_filled(seg, CornerRadius::ZERO, color);
+    }
+}
+
+pub fn tier_badge(ui: &mut Ui, tier: &str, color: Color32) {
+    if let Some((c1, c2)) = tier_gradient(tier) {
+        let mid = lerp_color(c1, c2, 0.5);
+        Frame::new()
+            .fill(mid.gamma_multiply(0.14))
+            .stroke(Stroke::new(1.0f32, mid.gamma_multiply(0.55)))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(Margin::symmetric(8, 2))
+            .show(ui, |ui| {
+                ui.label(gradient_layout_job(tier, FontId::proportional(11.5), c1, c2));
+            });
+    } else {
+        // For very dark solid tier colors (Unfathomable #032C79, Otherworldly #5E0E32),
+        // use the exact color as the pill fill with light text so it stays vibrant & readable.
+        let lum = 0.299 * color.r() as f32 + 0.587 * color.g() as f32 + 0.114 * color.b() as f32;
+        let (fill, fg, border) = if lum < 65.0 {
+            (
+                color,
+                Color32::from_rgb(240, 244, 252),
+                lerp_color(color, Color32::WHITE, 0.35),
+            )
+        } else {
+            (
+                color.gamma_multiply(0.14),
+                color,
+                color.gamma_multiply(0.45),
+            )
+        };
+        Frame::new()
+            .fill(fill)
+            .stroke(Stroke::new(1.0f32, border))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(Margin::symmetric(8, 2))
+            .show(ui, |ui| {
+                ui.label(RichText::new(tier).size(11.5).strong().color(fg));
+            });
     }
 }
 
@@ -559,13 +657,61 @@ impl Row<'_> {
             );
         }
         if !self.right_bottom.is_empty() {
-            p.text(
-                egui::pos2(right_x, rect.center().y + 9.0),
-                Align2::RIGHT_CENTER,
-                self.right_bottom,
-                FontId::proportional(11.5),
-                self.right_bottom_color,
-            );
+            if let Some((c1, c2)) = tier_gradient(self.right_bottom) {
+                let job = gradient_layout_job(
+                    self.right_bottom,
+                    FontId::proportional(11.5),
+                    c1,
+                    c2,
+                );
+                let galley = ui.fonts(|f| f.layout_job(job));
+                let pos = egui::pos2(
+                    right_x - galley.size().x,
+                    rect.center().y + 9.0 - galley.size().y / 2.0,
+                );
+                ui.painter().galley(pos, galley, text());
+            } else {
+                let c = self.right_bottom_color;
+                let lum = 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32;
+                if lum < 65.0 {
+                    let galley = ui.fonts(|f| {
+                        f.layout_no_wrap(
+                            self.right_bottom.to_owned(),
+                            FontId::proportional(10.5),
+                            Color32::from_rgb(240, 244, 252),
+                        )
+                    });
+                    let sz = galley.size();
+                    let pill = Rect::from_min_size(
+                        egui::pos2(
+                            right_x - sz.x - 10.0,
+                            rect.center().y + 9.0 - sz.y / 2.0 - 1.5,
+                        ),
+                        egui::vec2(sz.x + 10.0, sz.y + 3.0),
+                    );
+                    let p = ui.painter();
+                    p.rect_filled(pill, CornerRadius::same(4), c);
+                    p.rect_stroke(
+                        pill,
+                        CornerRadius::same(4),
+                        Stroke::new(0.8f32, lerp_color(c, Color32::WHITE, 0.3)),
+                        egui::StrokeKind::Inside,
+                    );
+                    p.galley(
+                        egui::pos2(pill.left() + 5.0, pill.center().y - sz.y / 2.0),
+                        galley,
+                        Color32::WHITE,
+                    );
+                } else {
+                    p.text(
+                        egui::pos2(right_x, rect.center().y + 9.0),
+                        Align2::RIGHT_CENTER,
+                        self.right_bottom,
+                        FontId::proportional(11.5),
+                        c,
+                    );
+                }
+            }
         }
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     }

@@ -31,10 +31,10 @@ Built with **Rust** and **egui** — comes with a bundled block spreadsheet so i
 | | |
 | --- | --- |
 | 📚 **Encyclopedia** | Browse, search, and filter every block by world, rarity tier, and event. Supports keyboard shortcuts (`/` search, `↑`/`↓` navigate, `Space` toggle obtained). |
-| ✅ **Collection, Variants & Wishlist** | Track completion across worlds and layers, unlock **⚡ Ionized** & **🌌 Spectral** variant badges, pin **★ Hunting Targets**, and see **Best Layers to Hunt** recommendations. |
-| 🤖 **Discord Auto-Sync & Notifications** | Connect a read-only Discord bot to your tracker channel to automatically check off mined blocks & variants, record full drop history, and get desktop notifications. |
-| 📊 **Drops & RNG Calculator** | View your real Discord drop feed, Rarest Find, and Blocks Mined stats — plus a built-in **Dry / RNG Calculator** with 50% / 90% / 99% milestones. |
-| 🪪 **Profile & Badges** | Unlock world/layer badges, customize your avatar & app theme, and export shareable profile cards. |
+| ✅ **Collection, Variants & Wishlist** | Track completion across worlds and layers (with `Obtenu le` timestamps from Discord), unlock **⚡ Ionized** & **🌌 Spectral** variant badges, pin **★ Hunting Targets**, and see **Best Layers to Hunt** recommendations. |
+| 🤖 **Tracker (Discord Auto-Sync)** | Connect a read-only Discord bot to auto-check mined blocks & variants, browse Discord-style drop cards with Rarity/Blocks Mined/Event/Loadout, and get desktop notifications. |
+| 🎨 **Themes, Gradients & Performance** | Custom rarity tier colors & gradients (`Imaginary`, `Zenith`), multiple app themes, and an **Images & Performance** mode (**Classic**, **Static GIFs**, or **No Images**). |
+| 🪪 **Profile & Badges** | Unlock world/layer badges, customize your avatar, and export shareable profile cards. |
 | 🎮 **Higher or Lower** | Test your rarity knowledge and track your best streak. |
 
 All progress, variants, wishlist, Discord drop history, custom artwork links, and settings are saved locally and can be exported/imported via **Settings → Backup & Restore**.

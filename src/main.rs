@@ -68,6 +68,7 @@ struct Save {
     completed: HashSet<String>,
     completed_ionized: HashSet<String>,
     completed_spectral: HashSet<String>,
+    completed_at: HashMap<String, String>,
     wishlist: Vec<String>,
     wiki_pages: HashMap<String, String>,
     custom_images: HashMap<String, String>,
@@ -80,6 +81,7 @@ struct Save {
     profile_avatar: String,
     profile_theme: String,
     app_theme: String,
+    image_mode: String,
     favorite_ores: Vec<String>,
     discord_bot_token: String,
     discord_channel_id: String,
@@ -181,11 +183,6 @@ struct App {
     discord_error: bool,
     discord_show_token: bool,
     discord_next_sync: Instant,
-    rng_ore_search: String,
-    rng_selected_ore: usize,
-    rng_variant: discord::Variant,
-    rng_blocks_input: String,
-    rng_luck_input: String,
     drop_search: String,
     backup_status: String,
     update_tx: Sender<updater::UpdateEvent>,
@@ -1180,7 +1177,23 @@ impl App {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        if save.image_mode.is_empty() {
+            save.image_mode = "classic".into();
+        }
+        for drop in &save.discord_drops {
+            if !drop.timestamp.is_empty() {
+                save.completed_at
+                    .entry(drop.ore_key.clone())
+                    .and_modify(|existing| {
+                        if drop.timestamp < *existing {
+                            *existing = drop.timestamp.clone();
+                        }
+                    })
+                    .or_insert_with(|| drop.timestamp.clone());
+            }
+        }
         theme::set_app_theme(&save.app_theme);
+        theme::set_images_enabled(save.image_mode != "none");
         theme::apply(ctx);
         let mut data = GameData::default();
         if let Some(p) = discover(&save) {
@@ -1316,11 +1329,6 @@ impl App {
             discord_error: false,
             discord_show_token: false,
             discord_next_sync: Instant::now(),
-            rng_ore_search: String::new(),
-            rng_selected_ore: 0,
-            rng_variant: discord::Variant::Normal,
-            rng_blocks_input: "10000000".into(),
-            rng_luck_input: "1".into(),
             drop_search: String::new(),
             backup_status: String::new(),
             update_tx,
@@ -1487,6 +1495,17 @@ impl App {
                             if bm > self.save.max_blocks_mined {
                                 self.save.max_blocks_mined = bm;
                             }
+                        }
+                        if !drop.timestamp.is_empty() {
+                            self.save
+                                .completed_at
+                                .entry(drop.ore_key.clone())
+                                .and_modify(|existing| {
+                                    if drop.timestamp < *existing {
+                                        *existing = drop.timestamp.clone();
+                                    }
+                                })
+                                .or_insert_with(|| drop.timestamp.clone());
                         }
                         if !existing_ids.contains(&drop.message_id) {
                             self.save.discord_drops.push(drop);
@@ -2105,6 +2124,21 @@ fn spectral_rarity(ore: &Ore) -> Option<f64> {
     ore.spectral
         .or_else(|| tier_variant_multipliers(&ore.tier).map(|(_, spectral)| ore.rarity * spectral))
 }
+fn format_obtained_timestamp(iso: &str) -> String {
+    // Discord ISO 8601 format: "2026-11-25T22:34:12.456000+00:00"
+    let s = iso.trim();
+    if s.len() >= 19 && s.as_bytes().get(10) == Some(&b'T') {
+        let yyyy = &s[0..4];
+        let mm = &s[5..7];
+        let dd = &s[8..10];
+        let time = &s[11..19];
+        format!("{dd}/{mm}/{yyyy} {time}")
+    } else if s.len() >= 10 {
+        s[0..10].to_owned()
+    } else {
+        s.to_owned()
+    }
+}
 fn tier_color(t: &str) -> egui::Color32 {
     match t {
         "Common" => egui::Color32::from_rgb(170, 180, 185),
@@ -2115,12 +2149,12 @@ fn tier_color(t: &str) -> egui::Color32 {
         "Mythic" => egui::Color32::from_rgb(245, 105, 55),
         "Exotic" => egui::Color32::from_rgb(245, 185, 55),
         "Exquisite" => egui::Color32::from_rgb(240, 225, 110),
-        "Transcendent" => egui::Color32::from_rgb(80, 205, 210),
-        "Enigmatic" => egui::Color32::from_rgb(210, 210, 230),
-        "Unfathomable" => egui::Color32::from_rgb(130, 110, 255),
-        "Otherworldly" => egui::Color32::from_rgb(115, 230, 225),
-        "Imaginary" => egui::Color32::from_rgb(255, 150, 225),
-        "Zenith" => egui::Color32::from_rgb(170, 170, 190),
+        "Transcendent" => egui::Color32::from_rgb(0x00, 0x80, 0xFF),
+        "Enigmatic" => egui::Color32::from_rgb(0xCD, 0xF6, 0x00),
+        "Unfathomable" => egui::Color32::from_rgb(0x03, 0x2C, 0x79),
+        "Otherworldly" => egui::Color32::from_rgb(0x5E, 0x0E, 0x32),
+        "Imaginary" => egui::Color32::from_rgb(0xFF, 0xE8, 0x9E),
+        "Zenith" => egui::Color32::from_rgb(0x38, 0xFF, 0x19),
         _ => egui::Color32::GRAY,
     }
 }
