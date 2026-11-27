@@ -3054,7 +3054,10 @@ impl App {
                             if let Some(default_path) = discover_default_workbook() {
                                 self.load_workbook_from(&ctx, default_path);
                             } else {
-                                self.note = "No default workbook found in data/ or ~/.local/share/rex-reincarnated/.".into();
+                                self.note = format!(
+                                    "No default workbook found in data/ or {}.",
+                                    config_dir().display()
+                                );
                             }
                         }
                     });
@@ -3076,10 +3079,15 @@ impl App {
                         ))
                         .color(t::text()),
                     );
+                    let icons_cache = dirs::cache_dir()
+                        .unwrap_or_else(|| PathBuf::from("."))
+                        .join("rex-reincarnated")
+                        .join("icons");
                     ui.label(
-                        RichText::new(
-                            "Source: rex-reincarnated.fandom.com · cached in ~/.cache/rex-reincarnated/icons",
-                        )
+                        RichText::new(format!(
+                            "Source: rex-reincarnated.fandom.com · cached in {}",
+                            icons_cache.display()
+                        ))
                         .size(12.0)
                         .color(t::muted()),
                     );
@@ -3135,11 +3143,9 @@ impl App {
                     });
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new(
-                            "Auto-saved to ~/.local/share/rex-reincarnated/save.json",
-                        )
-                        .size(12.0)
-                        .color(t::faint()),
+                        RichText::new(format!("Auto-saved to {}", self.save_path.display()))
+                            .size(12.0)
+                            .color(t::faint()),
                     );
                 });
             });

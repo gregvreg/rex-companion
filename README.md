@@ -2,12 +2,12 @@
 
 # ⛏️ REx: Reincarnated Companion
 
-### A fast, native Linux desktop companion for exploring, collecting, and auto-tracking every block in **REx: Reincarnated**.
+### A fast, native desktop companion for exploring, collecting, and auto-tracking every block in **REx: Reincarnated** (Linux & Windows).
 
 Built with **Rust** and **egui** — comes with a bundled block spreadsheet so it works out of the box, and lets you load your own `.xlsx` at any time.
 
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust&logoColor=white)
-![Platform](https://img.shields.io/badge/Platform-Linux-informational?logo=linux&logoColor=white)
+![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-informational)
 ![UI](https://img.shields.io/badge/UI-egui%20%2F%20eframe-blue)
 
 </div>
@@ -32,7 +32,7 @@ Built with **Rust** and **egui** — comes with a bundled block spreadsheet so i
 | --- | --- |
 | 📚 **Encyclopedia** | Browse, search, and filter every block by world, rarity tier, and event. Supports keyboard shortcuts (`/` search, `↑`/`↓` navigate, `Space` toggle obtained). |
 | ✅ **Collection, Variants & Wishlist** | Track completion across worlds and layers, unlock **⚡ Ionized** & **🌌 Spectral** variant badges, pin **★ Hunting Targets**, and see **Best Layers to Hunt** recommendations. |
-| 🤖 **Discord Auto-Sync & Notifications** | Connect a read-only Discord bot to your tracker channel to automatically check off mined blocks & variants, record full drop history, and get Linux desktop notifications (`notify-send`). |
+| 🤖 **Discord Auto-Sync & Notifications** | Connect a read-only Discord bot to your tracker channel to automatically check off mined blocks & variants, record full drop history, and get desktop notifications. |
 | 📊 **Drops & RNG Calculator** | View your real Discord drop feed, Rarest Find, and Blocks Mined stats — plus a built-in **Dry / RNG Calculator** with 50% / 90% / 99% milestones. |
 | 🪪 **Profile & Badges** | Unlock world/layer badges, customize your avatar & app theme, and export shareable profile cards. |
 | 🎮 **Higher or Lower** | Test your rarity knowledge and track your best streak. |
@@ -43,9 +43,15 @@ All progress, variants, wishlist, Discord drop history, custom artwork links, an
 
 ## 🚀 Installation
 
-### Option A — Download a prebuilt release (no Rust required)
+### 🪟 Windows (Recommended — `.exe` Installer)
 
-Download the latest `rex-companion-v*-linux-x86_64.tar.gz` from the **[GitHub Releases](https://github.com/gregvreg/rex-companion/releases)** page, extract it, and run:
+1. Download **`rex-companion-v*-windows-x86_64-setup.exe`** from the **[GitHub Releases](https://github.com/gregvreg/rex-companion/releases)** page.
+2. Run the installer (no admin rights required — installs per-user with Start Menu & optional Desktop shortcut, plus the bundled `data\rex-table.xlsx`).
+3. Alternatively, download **`rex-companion-v*-windows-x86_64.zip`** for a portable version you can extract and run directly.
+
+### 🐧 Linux — Prebuilt release (no Rust required)
+
+Download the latest **`rex-companion-v*-linux-x86_64.tar.gz`** from the **[GitHub Releases](https://github.com/gregvreg/rex-companion/releases)** page, extract it, and run:
 
 ```bash
 tar -xzf rex-companion-*-linux-x86_64.tar.gz
@@ -53,7 +59,7 @@ cd rex-companion-*-linux-x86_64
 ./rex-companion
 ```
 
-### Option B — Build from source
+### 🛠️ Build from source (Linux & Windows)
 
 #### 1. Install system dependencies
 

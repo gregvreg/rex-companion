@@ -136,16 +136,48 @@ pub fn send_desktop_notification(title: &str, body: &str) {
     let title = title.to_owned();
     let body = body.to_owned();
     thread::spawn(move || {
-        let _ = Command::new("notify-send")
-            .args([
-                "--app-name=REx Companion",
-                "--icon=applications-games",
-                &title,
-                &body,
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        #[cfg(not(windows))]
+        {
+            let _ = Command::new("notify-send")
+                .args([
+                    "--app-name=REx Companion",
+                    "--icon=applications-games",
+                    &title,
+                    &body,
+                ])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        #[cfg(windows)]
+        {
+            let esc = |s: &str| s.replace('\'', "''").replace(['\r', '\n'], " ");
+            let script = format!(
+                "Add-Type -AssemblyName System.Windows.Forms; \
+                 $n = New-Object System.Windows.Forms.NotifyIcon; \
+                 $n.Icon = [System.Drawing.SystemIcons]::Information; \
+                 $n.Visible = $true; \
+                 $n.ShowBalloonTip(4000, '{}', '{}', [System.Windows.Forms.ToolTipIcon]::Info); \
+                 Start-Sleep -Seconds 5; \
+                 $n.Dispose()",
+                esc(&title),
+                esc(&body)
+            );
+            let mut cmd = Command::new("powershell.exe");
+            crate::no_window(&mut cmd);
+            let _ = cmd
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    &script,
+                ])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
     });
 }
 
@@ -383,7 +415,9 @@ fn fetch_messages(token: &str, url: &str) -> Result<Vec<DiscordMessage>, String>
 }
 
 fn curl_discord_get(token: &str, url: &str) -> Result<(u16, Vec<u8>), String> {
-    let mut child = Command::new("curl")
+    let mut cmd = Command::new(crate::curl_bin());
+    crate::no_window(&mut cmd);
+    let mut child = cmd
         .args([
             "--proto",
             "=https",

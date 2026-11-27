@@ -26,7 +26,7 @@ jobs:
       - name: Build release binary
         run: cargo build --release
 
-      - name: Package release archive
+      - name: Package Linux archive
         run: |
           PKG="rex-companion-${GITHUB_REF_NAME}-linux-x86_64"
           mkdir -p "$PKG/data"
@@ -35,8 +35,51 @@ jobs:
           cp install.sh uninstall.sh README.md "$PKG/"
           tar -czf "${PKG}.tar.gz" "$PKG"
 
-      - name: Upload to GitHub Release
+      - name: Upload Linux asset to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: rex-companion-*-linux-x86_64.tar.gz
+          generate_release_notes: true
+
+  build-windows:
+    name: Build Windows (x86_64 + .exe Installer)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $pkg = "rex-companion-$tag-windows-x86_64"
+          New-Item -ItemType Directory -Force -Path "$pkg\data" | Out-Null
+          Copy-Item "target\release\rex-companion.exe" "$pkg\"
+          Copy-Item "data\*.xlsx" "$pkg\data\"
+          Copy-Item "README.md" "$pkg\"
+          Compress-Archive -Path "$pkg" -DestinationPath "$pkg.zip" -Force
+
+      - name: Build Windows .exe Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $ver = $tag.TrimStart("v")
+          $outName = "rex-companion-$tag-windows-x86_64-setup"
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y
+          }
+          & $iscc "/DAppVersion=$ver" "/DOutputBaseName=$outName" "installer\windows.iss"
+
+      - name: Upload Windows assets to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/rex-companion-*-windows-x86_64-setup.exe
+            rex-companion-*-windows-x86_64.zip
           generate_release_notes: true

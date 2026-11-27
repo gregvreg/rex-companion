@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod badges;
 mod discord;
 mod icons;
@@ -195,12 +197,35 @@ struct DecodedImageFrame {
 
 const FANDOM_API: &str = "https://rex-reincarnated.fandom.com/api.php";
 
+pub(crate) fn curl_bin() -> &'static str {
+    #[cfg(windows)]
+    {
+        "curl.exe"
+    }
+    #[cfg(not(windows))]
+    {
+        "curl"
+    }
+}
+
+pub(crate) fn no_window(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 fn curl_bytes(url: &str) -> Result<Vec<u8>, String> {
     curl_bytes_with_referer(url, "https://rex-reincarnated.fandom.com/")
 }
 
 fn curl_bytes_with_referer(url: &str, referer: &str) -> Result<Vec<u8>, String> {
-    let output = std::process::Command::new("curl")
+    let mut cmd = std::process::Command::new(curl_bin());
+    no_window(&mut cmd);
+    let output = cmd
         .args([
             "-L",
             "--proto",
@@ -223,7 +248,7 @@ fn curl_bytes_with_referer(url: &str, referer: &str) -> Result<Vec<u8>, String> 
             url,
         ])
         .output()
-        .map_err(|e| format!("curl indisponible : {e}"))?;
+        .map_err(|e| format!("curl unavailable: {e}"))?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
     }
@@ -1711,54 +1736,81 @@ impl App {
         let tx = self.picker_tx.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let title_arg = format!("--title={title}");
-            let filter_arg = format!("--file-filter={zenity_filter}");
-            let mut zenity_args = vec![
-                "--file-selection".to_owned(),
-                title_arg,
-                filter_arg,
-            ];
-            if save_dialog {
-                zenity_args.push("--save".to_owned());
-                zenity_args.push("--confirm-overwrite".to_owned());
+            #[cfg(windows)]
+            let picked: Option<String> = {
+                let _ = kdialog_filter;
+                let mut dialog = rfd::FileDialog::new().set_title(title);
+                if let Some((label, exts_part)) = zenity_filter.split_once('|') {
+                    let exts: Vec<&str> = exts_part
+                        .split_whitespace()
+                        .filter_map(|p| p.strip_prefix("*."))
+                        .collect();
+                    if !exts.is_empty() {
+                        dialog = dialog.add_filter(label.trim(), &exts);
+                    }
+                }
                 if let Some(name) = default_name {
-                    zenity_args.push(format!("--filename={name}"));
+                    dialog = dialog.set_file_name(name);
                 }
-            }
-            let zenity = std::process::Command::new("zenity")
-                .args(&zenity_args)
-                .output();
-            let picked = match zenity {
-                Ok(out) if out.status.success() => {
-                    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-                    (!s.is_empty()).then_some(s)
+                let path = if save_dialog {
+                    dialog.save_file()
+                } else {
+                    dialog.pick_file()
+                };
+                path.map(|p| p.display().to_string())
+            };
+
+            #[cfg(not(windows))]
+            let picked: Option<String> = {
+                let title_arg = format!("--title={title}");
+                let filter_arg = format!("--file-filter={zenity_filter}");
+                let mut zenity_args = vec![
+                    "--file-selection".to_owned(),
+                    title_arg,
+                    filter_arg,
+                ];
+                if save_dialog {
+                    zenity_args.push("--save".to_owned());
+                    zenity_args.push("--confirm-overwrite".to_owned());
+                    if let Some(name) = default_name {
+                        zenity_args.push(format!("--filename={name}"));
+                    }
                 }
-                Err(_) => {
-                    let home = dirs::home_dir()
-                        .unwrap_or_else(|| PathBuf::from("."))
-                        .display()
-                        .to_string();
-                    let kdialog_mode = if save_dialog {
-                        "--getsavefilename"
-                    } else {
-                        "--getopenfilename"
-                    };
-                    let start = if let Some(name) = default_name {
-                        format!("{home}/{name}")
-                    } else {
-                        home
-                    };
-                    std::process::Command::new("kdialog")
-                        .args([kdialog_mode, &start, kdialog_filter])
-                        .output()
-                        .ok()
-                        .filter(|o| o.status.success())
-                        .and_then(|o| {
-                            let s = String::from_utf8_lossy(&o.stdout).trim().to_owned();
-                            (!s.is_empty()).then_some(s)
-                        })
+                let zenity = std::process::Command::new("zenity")
+                    .args(&zenity_args)
+                    .output();
+                match zenity {
+                    Ok(out) if out.status.success() => {
+                        let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+                        (!s.is_empty()).then_some(s)
+                    }
+                    Err(_) => {
+                        let home = dirs::home_dir()
+                            .unwrap_or_else(|| PathBuf::from("."))
+                            .display()
+                            .to_string();
+                        let kdialog_mode = if save_dialog {
+                            "--getsavefilename"
+                        } else {
+                            "--getopenfilename"
+                        };
+                        let start = if let Some(name) = default_name {
+                            format!("{home}/{name}")
+                        } else {
+                            home
+                        };
+                        std::process::Command::new("kdialog")
+                            .args([kdialog_mode, &start, kdialog_filter])
+                            .output()
+                            .ok()
+                            .filter(|o| o.status.success())
+                            .and_then(|o| {
+                                let s = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+                                (!s.is_empty()).then_some(s)
+                            })
+                    }
+                    _ => None,
                 }
-                _ => None,
             };
             let _ = tx.send((kind, picked));
             ctx.request_repaint();
