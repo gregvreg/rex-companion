@@ -99,7 +99,7 @@ fn note_label(ui: &mut Ui, note: &str) {
 }
 
 /// Nombre de colonnes et largeur d'une colonne pour une grille.
-fn grid(avail: f32, min_col: f32, gap: f32) -> (usize, f32) {
+pub(super) fn grid(avail: f32, min_col: f32, gap: f32) -> (usize, f32) {
     let cols = (((avail + gap) / (min_col + gap)).floor() as usize).max(1);
     (cols, (avail - gap * (cols as f32 - 1.0)) / cols as f32)
 }
@@ -977,7 +977,16 @@ impl App {
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     t::section(ui, "Release Logs");
-                    let logs: [(&str, &[&str]); 13] = [
+                    let logs: [(&str, &[&str]); 14] = [
+                        (
+                            "v2.1.2",
+                            &[
+                                "Seamless 1-click Windows updates: automatically replaces rex-companion.exe in-place from the .zip release without launching an installer wizard.",
+                                "Added Global Track channel (🌍 Global Track) in Social & Cloud displaying everyone's tracked REx Globals in Discord-style drop cards (auto-shared on Discord sync).",
+                                "Added REx Globals Counter on Profile & Analytics + Globals Curve (Daily/Weekly) and Drops by Pickaxe (%) breakdown from Loadout.",
+                                "Removed Farm Sessions & Luck Meter ('luckier than average'); matched Ionized (green) & Spectral (blue) badge size to Rarity Tier badges; added Last Cloud Sync date/time.",
+                            ],
+                        ),
                         (
                             "v2.1.1",
                             &[
@@ -2516,27 +2525,28 @@ impl App {
         );
         let tiles = [
             ("Tracked Drops", self.save.discord_drops.len().to_string()),
+            ("Globals", self.count_globals().to_string()),
             ("Rarest Find", rarest_str),
             ("Blocks Mined", blocks_str),
             ("Variants Unlocked", variants_str),
         ];
-        let (cols, w) = grid(ui.available_width(), 200.0, 8.0);
+        let (cols, w) = grid(ui.available_width(), 175.0, 8.0);
         for chunk in tiles.chunks(cols) {
             ui.horizontal(|ui| {
                 for (label, value) in chunk {
                     t::stat_tile(ui, label, value, w - 2.0);
                 }
             });
+            ui.add_space(6.0);
         }
-        ui.add_space(10.0);
+        ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             t::segmented(
                 ui,
                 &mut self.tracker_tab,
                 &[
                     (v15::TrackerTab::Feed, "Drops Feed"),
-                    (v15::TrackerTab::Analytics, "Analytics & Luck"),
-                    (v15::TrackerTab::Sessions, "Farm Sessions"),
+                    (v15::TrackerTab::Analytics, "Analytics"),
                 ],
             );
             if self.discord_configured() {
@@ -2570,10 +2580,6 @@ impl App {
         match self.tracker_tab {
             v15::TrackerTab::Analytics => {
                 self.tracker_analytics(ui);
-                return;
-            }
-            v15::TrackerTab::Sessions => {
-                self.tracker_sessions(ui);
                 return;
             }
             v15::TrackerTab::Feed => {}
@@ -2747,24 +2753,7 @@ impl App {
                                     t::tier_badge(ui, tier, tier_color(tier));
                                 }
                                 if drop.variant != discord::Variant::Normal {
-                                    let vcolor = if drop.variant == discord::Variant::Ionized {
-                                        Color32::from_rgb(245, 200, 65)
-                                    } else {
-                                        Color32::from_rgb(175, 130, 255)
-                                    };
-                                    Frame::new()
-                                        .fill(vcolor.gamma_multiply(0.14))
-                                        .stroke(Stroke::new(1.0f32, vcolor.gamma_multiply(0.45)))
-                                        .corner_radius(CornerRadius::same(5))
-                                        .inner_margin(Margin::symmetric(6, 2))
-                                        .show(ui, |ui| {
-                                            ui.label(
-                                                RichText::new(drop.variant.badge())
-                                                    .size(11.0)
-                                                    .strong()
-                                                    .color(vcolor),
-                                            );
-                                        });
+                                    t::variant_badge(ui, drop.variant);
                                 }
                             });
                             ui.horizontal_wrapped(|ui| {
@@ -3362,6 +3351,7 @@ impl App {
         });
         let mut tiles: Vec<(&str, String)> = vec![
             ("Blocks Obtained", format!("{done} / {total}")),
+            ("Globals", self.count_globals().to_string()),
             ("World Badges", format!("{worlds_done} / {}", world_list.len())),
             (
                 "Layer Badges",

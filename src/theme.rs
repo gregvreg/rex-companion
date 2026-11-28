@@ -863,6 +863,35 @@ pub fn tier_badge(ui: &mut Ui, tier: &str, color: Color32) {
     p.galley(rect.center() - text_size / 2.0, galley, Color32::WHITE);
 }
 
+pub fn variant_color(variant: crate::discord::Variant) -> Color32 {
+    match variant {
+        crate::discord::Variant::Ionized => Color32::from_rgb(56, 214, 112),
+        crate::discord::Variant::Spectral => Color32::from_rgb(72, 165, 255),
+        crate::discord::Variant::Normal => accent(),
+    }
+}
+
+pub fn variant_badge(ui: &mut Ui, variant: crate::discord::Variant) {
+    if variant == crate::discord::Variant::Normal {
+        return;
+    }
+    let color = variant_color(variant);
+    let font = FontId::proportional(11.5);
+    let galley = ui.fonts(|f| f.layout_no_wrap(variant.badge().to_owned(), font, color));
+    let text_size = galley.size();
+    let pad = egui::vec2(16.0, 6.0);
+    let (rect, _) = ui.allocate_exact_size(text_size + pad, Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(6), color.gamma_multiply(0.14));
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(6),
+        Stroke::new(1.0f32, color.gamma_multiply(0.45)),
+        egui::StrokeKind::Inside,
+    );
+    p.galley(rect.center() - text_size / 2.0, galley, Color32::WHITE);
+}
+
 pub fn ore_icon(ui: &mut Ui, icons: &Icons, name: &str, size: f32) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     paint_icon(ui, icons, name, rect);

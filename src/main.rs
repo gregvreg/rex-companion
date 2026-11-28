@@ -117,6 +117,7 @@ struct Save {
     cloud_user_id: String,
     cloud_email: String,
     cloud_username: String,
+    cloud_last_sync_at: String,
 }
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
@@ -289,13 +290,6 @@ struct App {
     tracker_variant: String,
     tracker_sort: String,
     analytics_weekly: bool,
-    session_started: Option<Instant>,
-    session_started_at: String,
-    session_start_blocks: u64,
-    session_start_blocks_input: String,
-    session_end_blocks_input: String,
-    session_note_input: String,
-    session_start_drop_count: usize,
     friend_compare_open: bool,
     friend_code_input: String,
     friend_name: String,
@@ -1561,13 +1555,6 @@ impl App {
             tracker_variant: "All".into(),
             tracker_sort: "Newest".into(),
             analytics_weekly: false,
-            session_started: None,
-            session_started_at: String::new(),
-            session_start_blocks: 0,
-            session_start_blocks_input: String::new(),
-            session_end_blocks_input: String::new(),
-            session_note_input: String::new(),
-            session_start_drop_count: 0,
             friend_compare_open: false,
             friend_code_input: String::new(),
             friend_name: String::new(),
@@ -1959,6 +1946,22 @@ impl App {
             .iter()
             .max_by(|a, b| a.rarity_value.total_cmp(&b.rarity_value))
     }
+    fn count_globals(&self) -> usize {
+        let ore_tiers: HashMap<String, &str> = self
+            .data
+            .ores
+            .iter()
+            .map(|o| (completion_key(&o.world, &o.name), displayed_tier(o)))
+            .collect();
+        self.save
+            .discord_drops
+            .iter()
+            .filter(|d| {
+                let tier = ore_tiers.get(&d.ore_key).copied().unwrap_or("");
+                is_global_drop(tier, d.variant)
+            })
+            .count()
+    }
     fn discord_configured(&self) -> bool {
         !self.save.discord_bot_token.trim().is_empty()
             && !self.save.discord_channel_id.trim().is_empty()
@@ -2077,6 +2080,9 @@ impl App {
                     }
                     if changed {
                         self.persist();
+                    }
+                    if added_drops > 0 && self.cloud_logged_in() {
+                        self.trigger_share_group_drops(ctx);
                     }
                     if mode == discord::SyncMode::Incremental
                         && self.save.discord_notifications
@@ -2985,3 +2991,93 @@ fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe as i64 - 719_468
 }
+
+pub(crate) fn parse_variant_str(s: &str) -> discord::Variant {
+    let low = s.trim().to_ascii_lowercase();
+    if low.contains("spectral") {
+        discord::Variant::Spectral
+    } else if low.contains("ionized") {
+        discord::Variant::Ionized
+    } else {
+        discord::Variant::Normal
+    }
+}
+
+/// REx: Reincarnated Global rule:
+/// - Any block of tier Unfathomable, Otherworldly, Imaginary, or Zenith (any variant)
+/// - Ionized or Spectral Enigmatic
+/// - Spectral Transcendent
+pub(crate) fn is_global_drop(tier: &str, variant: discord::Variant) -> bool {
+    let t = tier.trim().to_ascii_lowercase();
+    let norm = t
+        .trim_end_matches(" ores")
+        .trim_end_matches(" ore")
+        .trim();
+    match norm {
+        "unfathomable" | "otherworldly" | "imaginary" | "zenith" => true,
+        "enigmatic" => matches!(variant, discord::Variant::Ionized | discord::Variant::Spectral),
+        "transcendent" => matches!(variant, discord::Variant::Spectral),
+        _ => false,
+    }
+}
+
+/// Extracts the pickaxe name (first comma-separated element) from a Discord drop's Loadout field.
+pub(crate) fn extract_pickaxe(loadout: &str) -> Option<String> {
+    let first = loadout
+        .split([',', '\n'])
+        .next()?
+        .trim()
+        .trim_matches(|c| c == '`' || c == '*' || c == '"' || c == '\'')
+        .trim();
+    if first.is_empty() || first.eq_ignore_ascii_case("none") || first == "—" {
+        None
+    } else {
+        Some(first.to_owned())
+    }
+}
+
+pub(crate) fn now_sync_timestamp() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let (y, m, d) = civil_from_days(days);
+    let hh = rem / 3600;
+    let mm = (rem % 3600) / 60;
+    let ss = rem % 60;
+    format!("{d:02}/{m:02}/{y:04} {hh:02}:{mm:02}:{ss:02} UTC")
+}
+
+#[cfg(test)]
+mod global_tests {
+    use super::*;
+
+    #[test]
+    fn classifies_rex_globals_correctly() {
+        use discord::Variant::*;
+        assert!(is_global_drop("Unfathomable", Normal));
+        assert!(is_global_drop("Otherworldly", Normal));
+        assert!(is_global_drop("Imaginary", Ionized));
+        assert!(is_global_drop("Zenith", Spectral));
+        assert!(!is_global_drop("Enigmatic", Normal));
+        assert!(is_global_drop("Enigmatic", Ionized));
+        assert!(is_global_drop("Enigmatic", Spectral));
+        assert!(!is_global_drop("Transcendent", Normal));
+        assert!(!is_global_drop("Transcendent", Ionized));
+        assert!(is_global_drop("Transcendent", Spectral));
+        assert!(!is_global_drop("Exquisite", Spectral));
+    }
+
+    #[test]
+    fn extracts_first_loadout_pickaxe() {
+        assert_eq!(
+            extract_pickaxe("Benthic Bloom, Abyssal Charm, Luck Totem").as_deref(),
+            Some("Benthic Bloom")
+        );
+        assert_eq!(extract_pickaxe("Vortaxe, Star Coil").as_deref(), Some("Vortaxe"));
+        assert_eq!(extract_pickaxe("  "), None);
+    }
+}
+

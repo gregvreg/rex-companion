@@ -11,7 +11,7 @@ Built with **Rust** and **egui** — comes with a bundled block spreadsheet so i
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-informational)
 ![UI](https://img.shields.io/badge/UI-egui%20%2F%20eframe-blue)
-![Version](https://img.shields.io/badge/Version-v2.1.1-blueviolet)
+![Version](https://img.shields.io/badge/Version-v2.1.2-blueviolet)
 
 </div>
 
@@ -37,20 +37,21 @@ Built with **Rust** and **egui** — comes with a bundled block spreadsheet so i
 | 🏠 **Home Dashboard** | Quick shortcuts to every section, in-app release changelog, and credits. |
 | 📚 **Encyclopedia** | Browse, search, and filter every block by world, rarity tier, and event. Resizable list/details split, large block artwork preview, recorded **Obtained on** timestamps, and keyboard shortcuts (`/` search, `↑`/`↓` navigate, `Space` toggle obtained). |
 | ✅ **Collection, Variants & Wishlist** | Responsive world & layer column grids (with **Cave Exclusive** grouping and `Obtained on` timestamps), **⚡ Ionized** & **🌌 Spectral** variant tracking, **★ Hunting Targets** (Wishlist), and **Best Layers to Hunt** recommendations. |
-| 🤖 **Tracker, Analytics & Sessions** | Connect a read-only Discord bot to auto-check mined blocks & variants, browse Discord-style drop cards (preserving Rarity Tier colors on Ionized/Spectral drops), filter by World/Tier/Variant, view **Daily/Weekly Timeline Charts**, **Tier/World Breakdowns**, a **Luck Meter** (rarity vs `Blocks Mined`), and time **Farm Sessions** with history. |
-| ☁️ **Social & Cloud** | Create a free account with **Automatic Cloud Sync** (auto-uploads changes & auto-downloads on app launch), add friends by `@username`, view friends' profiles & badges, compare collections in 1 click, chat in `# Global Chat` or DMs (bubbles, replies, delete, emoji picker, block sharing, clickable game invites), and share drops in **Group Tracker**. |
-| 🪪 **Profile, Unique Badges & Share Card** | Full-page scrolling Profile & Badges with responsive wrapping Layer Badges, unique thematic World & Layer emblems, toggleable **Rarest Ore Today / Week / Month / Year**, custom avatar & favorite blocks, friend comparison (`REX1:` code or `.json`), and Shareable Profile Cards to clipboard or PNG. |
+| 🤖 **Tracker & Analytics** | Connect a read-only Discord bot to auto-check mined blocks & variants, browse Discord-style drop cards (with Rarity Tier colors + matched-size green **⚡ Ionized** & blue **🌌 Spectral** badges), filter by World/Tier/Variant, and inspect **Globals Counter & Curve (Daily/Weekly)**, **Drops Timeline**, **⛏ Drops by Pickaxe (%)** from Loadout, and **Tier/World Breakdowns**. |
+| ☁️ **Social & Cloud** | Create a free account with **Automatic Cloud Sync** (auto-uploads changes, auto-downloads on launch, displays last sync date/time), add friends by `@username`, view friends' profiles & badges, compare collections in 1 click, chat in `# Global Chat` or DMs, browse **🌍 Global Track** (live feed of all REx Globals tracked across the app), and share drops in **Group Tracker**. |
+| 🪪 **Profile, Unique Badges & Share Card** | Full-page scrolling Profile & Badges with **Globals Counter**, responsive wrapping Layer Badges, unique thematic World & Layer emblems, toggleable **Rarest Ore Today / Week / Month / Year**, custom avatar & favorite blocks, friend comparison (`REX1:` code or `.json`), and Shareable Profile Cards to clipboard or PNG. |
 | 🎮 **6 Minigames (incl. Online Layer Bomb)** | **Layer Bomb** (Word Bomb for REx layers — 2 lives per player, Solo & Online Multiplayer with 6-char invite codes & friend DM invites), **Higher or Lower**, **Memory Match** (Easy / Medium / Hard), **Rarity Guesser** (`10M`–`50B` precision slider), **Guess the World / Layer**, and **Zoomed / Silhouette Quiz**. |
-| 🎨 **Themes, Fonts & Performance** | 17 App Themes (including 6 **REx Rarity Tier** themes: *Transcendent*, *Enigmatic*, *Unfathomable*, *Otherworldly*, *Imaginary*, *Zenith*), custom UI fonts, **Images & Performance** modes (*Classic*, *Static GIFs*, *No Images*), Backup & Restore, and 2-step *Erase All Data*. |
+| 🎨 **Themes, Fonts & Updates** | 17 App Themes (including 6 **REx Rarity Tier** themes), custom UI fonts, **Images & Performance** modes (*Classic*, *Static GIFs*, *No Images*), Backup & Restore, and **1-click in-place auto-updates** on both Linux and Windows (no installer wizard). |
 
 ---
 
 ## ☁️ Social & Cloud (v2.0+)
 
 Open **Social & Cloud** in the sidebar to:
-- **Account & Automatic Cloud Sync**: Create an account or sign in — your progress automatically uploads to Supabase in the background whenever you make changes and automatically downloads every time you launch the app (manual Upload / Download buttons are also available). Your full save (`cloud_saves`) is strictly private via PostgreSQL Row Level Security (RLS).
+- **Account & Automatic Cloud Sync**: Create an account or sign in — your progress automatically uploads to Supabase in the background whenever you make changes, automatically downloads every time you launch the app, and shows your **last cloud save date & time**. Your full save (`cloud_saves`) is strictly private via PostgreSQL Row Level Security (RLS).
 - **Friends**: Search and add friends by `@username`, accept/decline requests, inspect their full **Profile & Badges**, or click **Compare** for instant 1-click collection comparison.
 - **Chat**: Talk in `# Global Chat` or private DMs with message bubbles, **Reply (`↩`)**, **Delete (`🗑`)**, an **Emoji Picker (`😀`)**, **Share Block (`💎`)** tags, and clickable **💣 Join Layer Bomb** invites.
+- **🌍 Global Track**: Live community feed of all REx **Globals** (*Unfathomable*, *Otherworldly*, *Imaginary*, *Zenith*, *Ionized/Spectral Enigmatic*, *Spectral Transcendent*) tracked across everyone on the app, rendered in Discord-style drop cards.
 - **Group Tracker**: Share your local Discord Tracker drops to a live group feed (*Friends + Me* or *Everyone*) with a **🏆 Group Rarest** banner.
 
 > If you are self-hosting your own Supabase project, run [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL Editor to create all tables, RLS policies, and `GRANT` permissions.

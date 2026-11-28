@@ -69,12 +69,12 @@ fn pick_asset_for_platform(assets: &[GhAsset], windows: bool) -> Option<&GhAsset
             .iter()
             .find(|a| {
                 let n = a.name.to_lowercase();
-                n.contains("windows") && n.ends_with(".exe")
+                n.contains("windows") && n.ends_with(".zip")
             })
             .or_else(|| {
                 assets.iter().find(|a| {
                     let n = a.name.to_lowercase();
-                    n.contains("windows") && n.ends_with(".zip")
+                    n.contains("windows") && n.ends_with(".exe")
                 })
             })
     } else {
@@ -281,6 +281,95 @@ fn download_and_apply(info: &ReleaseInfo) -> Result<String, String> {
 
     #[cfg(windows)]
     {
+        if info.asset_name.to_lowercase().ends_with(".zip") {
+            let extract_dir = tmp_dir.join("extracted");
+            fs::create_dir_all(&extract_dir)
+                .map_err(|e| format!("Could not create extract dir: {e}"))?;
+            let file = fs::File::open(&archive_path)
+                .map_err(|e| format!("Could not open update zip: {e}"))?;
+            let mut archive = zip::ZipArchive::new(file)
+                .map_err(|e| format!("Invalid update zip archive: {e}"))?;
+            for i in 0..archive.len() {
+                let mut entry = archive
+                    .by_index(i)
+                    .map_err(|e| format!("Zip read error: {e}"))?;
+                let Some(enclosed) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+                    continue;
+                };
+                let out_path = extract_dir.join(enclosed);
+                if entry.is_dir() {
+                    let _ = fs::create_dir_all(&out_path);
+                } else {
+                    if let Some(parent) = out_path.parent() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                    if let Ok(mut out_file) = fs::File::create(&out_path) {
+                        let _ = std::io::copy(&mut entry, &mut out_file);
+                    }
+                }
+            }
+
+            let new_bin = find_file_named(&extract_dir, "rex-companion.exe")
+                .ok_or_else(|| "rex-companion.exe not found inside zip archive.".to_owned())?;
+
+            // Update bundled workbook in config dir if present
+            if let Some(xlsx) = find_first_xlsx(&extract_dir) {
+                let data_dir = config_dir();
+                let _ = fs::create_dir_all(&data_dir);
+                if let Some(name) = xlsx.file_name() {
+                    let _ = fs::copy(&xlsx, data_dir.join(name));
+                }
+            }
+
+            let target_exe = std::env::current_exe()
+                .map_err(|e| format!("Could not locate current executable: {e}"))?;
+            let pid = std::process::id();
+            let esc = |p: &Path| p.display().to_string().replace('\'', "''");
+            let ps_script = format!(
+                "$pidToWait = {pid}\n\
+                 $src = '{}'\n\
+                 $dst = '{}'\n\
+                 $tmp = '{}'\n\
+                 for ($i = 0; $i -lt 60; $i++) {{\n\
+                   if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}\n\
+                   Start-Sleep -Milliseconds 250\n\
+                 }}\n\
+                 for ($i = 0; $i -lt 20; $i++) {{\n\
+                   try {{\n\
+                     Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop\n\
+                     break\n\
+                   }} catch {{\n\
+                     Start-Sleep -Milliseconds 250\n\
+                   }}\n\
+                 }}\n\
+                 Start-Process -FilePath $dst\n\
+                 Start-Sleep -Seconds 2\n\
+                 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue\n",
+                esc(&new_bin),
+                esc(&target_exe),
+                esc(&tmp_dir)
+            );
+            let script_path = tmp_dir.join("apply-update.ps1");
+            fs::write(&script_path, ps_script)
+                .map_err(|e| format!("Could not write updater script: {e}"))?;
+
+            let mut cmd = Command::new("powershell.exe");
+            no_window(&mut cmd);
+            cmd.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                &script_path.display().to_string(),
+            ])
+            .spawn()
+            .map_err(|e| format!("Could not launch updater helper: {e}"))?;
+
+            return Ok(format!("Updated to {}! Restarting…", info.tag));
+        }
         if info.asset_name.to_lowercase().ends_with(".exe") {
             Command::new(&archive_path)
                 .arg("/CLOSEAPPLICATIONS")
@@ -389,7 +478,6 @@ fn download_and_apply(info: &ReleaseInfo) -> Result<String, String> {
     }
 }
 
-#[cfg(not(windows))]
 fn find_file_named(dir: &Path, target: &str) -> Option<PathBuf> {
     for entry in fs::read_dir(dir).ok()?.flatten() {
         let p = entry.path();
@@ -405,7 +493,6 @@ fn find_file_named(dir: &Path, target: &str) -> Option<PathBuf> {
     None
 }
 
-#[cfg(not(windows))]
 fn find_first_xlsx(dir: &Path) -> Option<PathBuf> {
     for entry in fs::read_dir(dir).ok()?.flatten() {
         let p = entry.path();
@@ -454,7 +541,7 @@ mod tests {
         ];
         assert_eq!(
             pick_asset_for_platform(&assets, true).unwrap().name,
-            "rex-companion-v1.2.0-windows-x86_64-setup.exe"
+            "rex-companion-v1.2.0-windows-x86_64.zip"
         );
         assert_eq!(
             pick_asset_for_platform(&assets, false).unwrap().name,

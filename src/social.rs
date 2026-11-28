@@ -13,6 +13,7 @@ pub(super) enum SocialTab {
     Account,
     Friends,
     Chat,
+    GlobalTrack,
     GroupTracker,
 }
 
@@ -64,6 +65,12 @@ impl App {
                 CloudEvent::Status(msg) => {
                     self.cloud_busy = false;
                     self.cloud_error = false;
+                    if msg.contains("Cloud save & profile synced") {
+                        self.save.cloud_last_sync_at = now_sync_timestamp();
+                        self.cloud_applying_remote.set(true);
+                        self.persist();
+                        self.cloud_applying_remote.set(false);
+                    }
                     self.cloud_status = msg;
                 }
                 CloudEvent::Error(err) => {
@@ -113,6 +120,9 @@ impl App {
                             {
                                 let src = self.save.profile_avatar.clone();
                                 self.load_avatar(ctx, &src);
+                            }
+                            if self.save.cloud_last_sync_at.is_empty() {
+                                self.save.cloud_last_sync_at = now_sync_timestamp();
                             }
                             self.cloud_applying_remote.set(true);
                             self.persist();
@@ -237,7 +247,7 @@ impl App {
                         ctx.clone(),
                     );
                 }
-                SocialTab::GroupTracker => {
+                SocialTab::GlobalTrack | SocialTab::GroupTracker => {
                     cloud::spawn_fetch_group_drops(
                         self.cloud_session(),
                         self.cloud_tx.clone(),
@@ -258,6 +268,10 @@ impl App {
             // Never store auth tokens inside save_json
             obj.remove("cloud_access_token");
             obj.remove("cloud_refresh_token");
+            obj.insert(
+                "cloud_last_sync_at".into(),
+                serde_json::Value::String(now_sync_timestamp()),
+            );
         }
         let (done, total) = progress(&self.data.ores, &self.save.completed, None, None);
         let rarest = self
@@ -293,7 +307,7 @@ impl App {
         );
     }
 
-    fn trigger_share_group_drops(&mut self, ctx: &egui::Context) {
+    pub(super) fn trigger_share_group_drops(&mut self, ctx: &egui::Context) {
         if !self.cloud_logged_in() {
             return;
         }
@@ -309,11 +323,22 @@ impl App {
         } else {
             self.save.cloud_username.clone()
         };
-        let payload: Vec<GroupDrop> = self
-            .save
-            .discord_drops
-            .iter()
-            .take(50)
+        // Include ALL Globals + up to 50 most recent drops (deduplicated)
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut selected: Vec<&discord::DiscordDrop> = Vec::new();
+        for d in &self.save.discord_drops {
+            let tier = ore_tiers.get(&d.ore_key).map(String::as_str).unwrap_or("");
+            if is_global_drop(tier, d.variant) && seen.insert(d.message_id.clone()) {
+                selected.push(d);
+            }
+        }
+        for d in self.save.discord_drops.iter().take(50) {
+            if seen.insert(d.message_id.clone()) {
+                selected.push(d);
+            }
+        }
+        let payload: Vec<GroupDrop> = selected
+            .into_iter()
             .map(|d| {
                 let tier = ore_tiers.get(&d.ore_key).cloned().unwrap_or_default();
                 GroupDrop {
@@ -335,7 +360,7 @@ impl App {
             })
             .collect();
         self.cloud_busy = true;
-        self.cloud_status = "Sharing drops to Group Tracker…".into();
+        self.cloud_status = "Sharing drops to Global & Group Tracker…".into();
         self.cloud_error = false;
         cloud::spawn_push_group_drops(
             self.cloud_session(),
@@ -350,7 +375,7 @@ impl App {
         t::header(
             ui,
             "Social & Cloud",
-            "Sync your save across PCs, add friends, chat in real time, and share drops in Group Tracker.",
+            "Automatic cloud sync, friends, real-time chat, Global Track, and Group Tracker.",
         );
 
         let prev_tab = self.social_tab;
@@ -362,6 +387,7 @@ impl App {
                     (SocialTab::Account, "Account & Sync"),
                     (SocialTab::Friends, "Friends"),
                     (SocialTab::Chat, "Chat"),
+                    (SocialTab::GlobalTrack, "🌍 Global Track"),
                     (SocialTab::GroupTracker, "Group Tracker"),
                 ],
             );
@@ -392,6 +418,9 @@ impl App {
                         ctx.clone(),
                     );
                 }
+                SocialTab::GlobalTrack => {
+                    cloud::spawn_fetch_group_drops(sess, self.cloud_tx.clone(), ctx.clone());
+                }
                 SocialTab::GroupTracker => {
                     cloud::spawn_fetch_friends(sess.clone(), self.cloud_tx.clone(), ctx.clone());
                     cloud::spawn_fetch_group_drops(sess, self.cloud_tx.clone(), ctx.clone());
@@ -405,7 +434,7 @@ impl App {
             t::card().inner_margin(Margin::same(18)).show(ui, |ui| {
                 ui.set_width(ui.available_width().min(540.0));
                 ui.label(
-                    RichText::new("Sign in or create a free account in Account & Sync to use Friends, Chat, and Group Tracker.")
+                    RichText::new("Sign in or create a free account in Account & Sync to use Friends, Chat, Global Track, and Group Tracker.")
                         .color(t::muted()),
                 );
                 ui.add_space(10.0);
@@ -420,6 +449,7 @@ impl App {
             SocialTab::Account => self.social_account(ui, &ctx),
             SocialTab::Friends => self.social_friends(ui, &ctx),
             SocialTab::Chat => self.social_chat(ui, &ctx),
+            SocialTab::GlobalTrack => self.social_global_track(ui, &ctx),
             SocialTab::GroupTracker => self.social_group_tracker(ui, &ctx),
         }
     }
@@ -451,6 +481,21 @@ impl App {
                                 );
                             }
                         });
+                        ui.add_space(4.0);
+                        let last_sync_lbl = if self.save.cloud_last_sync_at.is_empty() {
+                            "Last cloud save: Never synced yet".to_owned()
+                        } else {
+                            format!("🕒 Last cloud save: {}", self.save.cloud_last_sync_at)
+                        };
+                        ui.label(
+                            RichText::new(last_sync_lbl)
+                                .size(12.5)
+                                .color(if self.save.cloud_last_sync_at.is_empty() {
+                                    t::faint()
+                                } else {
+                                    t::success()
+                                }),
+                        );
                         ui.add_space(12.0);
                         ui.horizontal_wrapped(|ui| {
                             if ui
@@ -1496,6 +1541,10 @@ impl App {
                                         if !d.tier.is_empty() {
                                             t::tier_badge(ui, &d.tier, tier_color(&d.tier));
                                         }
+                                        let v = parse_variant_str(&d.variant);
+                                        if v != discord::Variant::Normal {
+                                            t::variant_badge(ui, v);
+                                        }
                                     });
                                     let mut meta = format!("{}  ·  {}", d.rarity_text, d.world);
                                     if !d.dropped_at.is_empty() {
@@ -1509,6 +1558,246 @@ impl App {
                             });
                         });
                     let r = resp.response.rect;
+                    let stripe = Rect::from_min_max(
+                        egui::pos2(r.left() + 1.0, r.top() + 3.0),
+                        egui::pos2(r.left() + 5.0, r.bottom() - 3.0),
+                    );
+                    if let Some((c1, c2)) = stripe_grad {
+                        t::paint_gradient_bar(ui, stripe, c1, c2, true);
+                    } else {
+                        ui.painter()
+                            .rect_filled(stripe, CornerRadius::same(2), stripe_col);
+                    }
+                }
+            });
+    }
+
+    fn social_global_track(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("🌍 Global Track — Live feed of all REx Globals tracked by everyone on the app")
+                    .size(13.0)
+                    .strong()
+                    .color(t::text()),
+            );
+            ui.add_space(8.0);
+            if t::primary_button(ui, "📡 Share My Globals").clicked() && !self.cloud_busy {
+                self.trigger_share_group_drops(ctx);
+            }
+            if ui.button("↻ Refresh").clicked() {
+                cloud::spawn_fetch_group_drops(
+                    self.cloud_session(),
+                    self.cloud_tx.clone(),
+                    ctx.clone(),
+                );
+            }
+        });
+        ui.label(
+            RichText::new(
+                "Includes Unfathomable / Otherworldly / Imaginary / Zenith, Ionized/Spectral Enigmatic, and Spectral Transcendent.",
+            )
+            .size(11.5)
+            .color(t::faint()),
+        );
+        ui.add_space(10.0);
+
+        let globals: Vec<&GroupDrop> = self
+            .cloud_group_drops
+            .iter()
+            .filter(|d| is_global_drop(&d.tier, parse_variant_str(&d.variant)))
+            .collect();
+
+        if globals.is_empty() {
+            t::card().inner_margin(Margin::same(16)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new(
+                        "No Globals tracked yet across the app. Sync Discord Tracker or click 'Share My Globals' to post yours!",
+                    )
+                    .color(t::muted()),
+                );
+            });
+            return;
+        }
+
+        if let Some(best) = globals
+            .iter()
+            .max_by(|a, b| a.rarity_value.total_cmp(&b.rarity_value))
+        {
+            t::card().inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+                ui.set_width(ui.available_width().min(720.0));
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("🏆 Rarest Global:").strong().color(t::gold()));
+                    ui.label(
+                        RichText::new(format!(
+                            "@{} — {} ({})",
+                            best.username, best.ore_name, best.rarity_text
+                        ))
+                        .strong()
+                        .color(t::text()),
+                    );
+                    ui.label(
+                        RichText::new(format!("·  {} globals tracked", globals.len()))
+                            .size(12.0)
+                            .color(t::muted()),
+                    );
+                });
+            });
+            ui.add_space(10.0);
+        }
+
+        let card_w = ui.available_width().min(720.0);
+        ScrollArea::vertical()
+            .id_salt("social-global-track")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 10.0;
+                for (idx, d) in globals.iter().enumerate() {
+                    let variant = parse_variant_str(&d.variant);
+                    let stripe_grad = t::tier_gradient(&d.tier);
+                    let stripe_col = if d.tier.is_empty() {
+                        t::accent()
+                    } else {
+                        tier_color(&d.tier)
+                    };
+
+                    let frame_resp = Frame::new()
+                        .fill(t::card_bg())
+                        .stroke(Stroke::new(1.0_f32, t::border()))
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(Margin {
+                            left: 16,
+                            right: 14,
+                            top: 12,
+                            bottom: 12,
+                        })
+                        .show(ui, |ui| {
+                            ui.set_width((card_w - 32.0).max(260.0));
+                            ui.vertical(|ui| {
+                                // Header: icon + title + tier + variant + @player + timestamp (same as Tracker)
+                                ui.horizontal(|ui| {
+                                    t::ore_icon(ui, &self.icons, &d.ore_name, 34.0);
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 2.0;
+                                        ui.horizontal_wrapped(|ui| {
+                                            let prefix = match variant {
+                                                discord::Variant::Normal => "",
+                                                discord::Variant::Ionized => "Ionized ",
+                                                discord::Variant::Spectral => "Spectral ",
+                                            };
+                                            let full_title = format!("{prefix}{}", d.ore_name);
+                                            if let Some((c1, c2)) = t::tier_gradient(&d.tier) {
+                                                ui.label(t::gradient_layout_job(
+                                                    &full_title,
+                                                    FontId::proportional(15.5),
+                                                    c1,
+                                                    c2,
+                                                ));
+                                            } else {
+                                                ui.label(
+                                                    RichText::new(full_title)
+                                                        .size(15.5)
+                                                        .strong()
+                                                        .color(t::text()),
+                                                );
+                                            }
+                                            if !d.tier.is_empty() {
+                                                t::tier_badge(ui, &d.tier, tier_color(&d.tier));
+                                            }
+                                            if variant != discord::Variant::Normal {
+                                                t::variant_badge(ui, variant);
+                                            }
+                                            Frame::new()
+                                                .fill(t::accent().gamma_multiply(0.14))
+                                                .corner_radius(CornerRadius::same(6))
+                                                .inner_margin(Margin::symmetric(8, 3))
+                                                .show(ui, |ui| {
+                                                    ui.label(
+                                                        RichText::new(format!("@{}", d.username))
+                                                            .size(11.5)
+                                                            .strong()
+                                                            .color(t::accent()),
+                                                    );
+                                                });
+                                        });
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.label(
+                                                RichText::new(&d.world)
+                                                    .size(12.5)
+                                                    .color(t::muted()),
+                                            );
+                                            if !d.dropped_at.is_empty() {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "·  Obtained on {}",
+                                                        format_obtained_timestamp(&d.dropped_at)
+                                                    ))
+                                                    .size(11.5)
+                                                    .color(t::faint()),
+                                                );
+                                            }
+                                        });
+                                    });
+                                });
+
+                                ui.add_space(10.0);
+
+                                // 3-column grid: Rarity | Blocks Mined | Event (matching Tracker)
+                                egui::Grid::new(("global-drop-fields", idx))
+                                    .num_columns(3)
+                                    .spacing([28.0, 2.0])
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new("Rarity")
+                                                .size(11.5)
+                                                .strong()
+                                                .color(t::muted()),
+                                        );
+                                        if d.blocks_mined.is_some() {
+                                            ui.label(
+                                                RichText::new("Blocks Mined")
+                                                    .size(11.5)
+                                                    .strong()
+                                                    .color(t::muted()),
+                                            );
+                                        }
+                                        if !d.event.is_empty() {
+                                            ui.label(
+                                                RichText::new("Event")
+                                                    .size(11.5)
+                                                    .strong()
+                                                    .color(t::muted()),
+                                            );
+                                        }
+                                        ui.end_row();
+
+                                        ui.label(
+                                            RichText::new(&d.rarity_text)
+                                                .size(13.0)
+                                                .monospace()
+                                                .color(t::text()),
+                                        );
+                                        if let Some(bm) = d.blocks_mined {
+                                            ui.label(
+                                                RichText::new(format_u64_grouped(bm))
+                                                    .size(13.0)
+                                                    .monospace()
+                                                    .color(t::text()),
+                                            );
+                                        }
+                                        if !d.event.is_empty() {
+                                            ui.label(
+                                                RichText::new(&d.event)
+                                                    .size(13.0)
+                                                    .color(t::text()),
+                                            );
+                                        }
+                                        ui.end_row();
+                                    });
+                            });
+                        });
+
+                    let r = frame_resp.response.rect;
                     let stripe = Rect::from_min_max(
                         egui::pos2(r.left() + 1.0, r.top() + 3.0),
                         egui::pos2(r.left() + 5.0, r.bottom() - 3.0),

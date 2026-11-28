@@ -8,6 +8,7 @@ use eframe::egui::{
     ScrollArea, Sense, Stroke, Ui, Vec2,
 };
 
+#[allow(dead_code)]
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub(super) struct FarmSession {
@@ -24,7 +25,6 @@ pub(super) struct FarmSession {
 pub(super) enum TrackerTab {
     Feed,
     Analytics,
-    Sessions,
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -46,6 +46,7 @@ pub(super) enum CompareTab {
     Both,
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub(super) struct LuckStats {
     pub luck_multiplier: Option<f64>,
@@ -54,6 +55,7 @@ pub(super) struct LuckStats {
     pub avg_blocks_per_drop: Option<u64>,
 }
 
+#[allow(dead_code)]
 pub(super) fn compute_luck_stats(drops: &[discord::DiscordDrop]) -> LuckStats {
     let mut with_blocks: Vec<&discord::DiscordDrop> = drops
         .iter()
@@ -234,33 +236,9 @@ pub(super) fn decode_friend_code(
     Ok((name, save.completed))
 }
 
-fn format_hms(secs: u64) -> String {
-    let h = secs / 3600;
-    let m = (secs % 3600) / 60;
-    let s = secs % 60;
-    if h > 0 {
-        format!("{h:02}:{m:02}:{s:02}")
-    } else {
-        format!("{m:02}:{s:02}")
-    }
-}
-
-fn now_iso_utc() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
-    let (y, m, d) = civil_from_days(days);
-    let hh = rem / 3600;
-    let mm = (rem % 3600) / 60;
-    format!("{y:04}-{m:02}-{d:02} {hh:02}:{mm:02}")
-}
-
 impl App {
     // ------------------------------------------------------------------
-    // Tracker: Analytics & Luck Meter
+    // Tracker: Analytics (Globals Curve, Drops Timeline, Pickaxe %, Tier/World)
     // ------------------------------------------------------------------
 
     pub(super) fn tracker_analytics(&mut self, ui: &mut Ui) {
@@ -269,7 +247,7 @@ impl App {
             t::card().show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
-                    RichText::new("No drops recorded yet — sync Discord Tracker to unlock analytics & your Luck Meter.")
+                    RichText::new("No drops recorded yet — sync Discord Tracker to unlock analytics, Globals curves, and Pickaxe stats.")
                         .color(t::muted()),
                 );
             });
@@ -283,7 +261,32 @@ impl App {
             .map(|o| (completion_key(&o.world, &o.name), o.tier.clone()))
             .collect();
 
-        let luck = compute_luck_stats(drops);
+        let total_drops = drops.len();
+        let global_drops: Vec<&discord::DiscordDrop> = drops
+            .iter()
+            .filter(|d| {
+                let tier = ore_tiers.get(&d.ore_key).map(String::as_str).unwrap_or("");
+                is_global_drop(tier, d.variant)
+            })
+            .collect();
+        let globals_count = global_drops.len();
+        let global_rate = if total_drops > 0 {
+            (globals_count as f64 / total_drops as f64) * 100.0
+        } else {
+            0.0
+        };
+
+        // Pickaxe counts from first element of loadout
+        let mut pickaxe_counts: HashMap<String, usize> = HashMap::new();
+        let mut drops_with_pickaxe = 0usize;
+        for drop in drops {
+            if let Some(pick) = extract_pickaxe(&drop.loadout) {
+                *pickaxe_counts.entry(pick).or_insert(0) += 1;
+                drops_with_pickaxe += 1;
+            }
+        }
+        let mut pickaxe_rows: Vec<(String, usize)> = pickaxe_counts.into_iter().collect();
+        pickaxe_rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
         ScrollArea::vertical()
             .id_salt("tracker-analytics-scroll")
@@ -291,77 +294,175 @@ impl App {
             .show(ui, |ui| {
                 let avail_w = (ui.available_width() - 8.0).max(260.0);
 
-                // 1. Luck Meter Card
+                // 0. Summary Stat Tiles (Globals Counter, Global Rate, Total Drops, Pickaxes)
+                let summary_tiles = [
+                    ("Globals", globals_count.to_string()),
+                    ("Global Rate", format!("{global_rate:.1}%")),
+                    ("Total Drops", total_drops.to_string()),
+                    ("Pickaxes Used", pickaxe_rows.len().to_string()),
+                ];
+                let (scols, sw) = pages::grid(avail_w, 165.0, 8.0);
+                for chunk in summary_tiles.chunks(scols) {
+                    ui.horizontal(|ui| {
+                        for (label, value) in chunk {
+                            t::stat_tile(ui, label, value, sw - 2.0);
+                        }
+                    });
+                    ui.add_space(6.0);
+                }
+
+                ui.add_space(6.0);
+
+                // Compute daily/weekly buckets for BOTH Globals curve and Total Drops timeline
+                let now_days = std::time::SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| (d.as_secs() / 86_400) as i64)
+                    .unwrap_or(0);
+                let buckets_n: usize = if self.analytics_weekly { 12 } else { 14 };
+                let mut counts = vec![0usize; buckets_n];
+                let mut global_counts = vec![0usize; buckets_n];
+                let mut labels: Vec<String> = Vec::with_capacity(buckets_n);
+
+                if self.analytics_weekly {
+                    for i in 0..buckets_n {
+                        let weeks_ago = (buckets_n - 1 - i) as i64;
+                        let day_start = now_days - weeks_ago * 7;
+                        let (_, m, d) = civil_from_days(day_start);
+                        labels.push(format!("{m:02}/{d:02}"));
+                    }
+                    for drop in drops {
+                        if let Some((y, m, d)) = parse_iso_ymd(&drop.timestamp) {
+                            let age = now_days - days_from_civil(y, m, d);
+                            if age >= 0 {
+                                let w = (age / 7) as usize;
+                                if w < buckets_n {
+                                    let idx = buckets_n - 1 - w;
+                                    counts[idx] += 1;
+                                    let tier = ore_tiers
+                                        .get(&drop.ore_key)
+                                        .map(String::as_str)
+                                        .unwrap_or("");
+                                    if is_global_drop(tier, drop.variant) {
+                                        global_counts[idx] += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    for i in 0..buckets_n {
+                        let days_ago = (buckets_n - 1 - i) as i64;
+                        let (_, m, d) = civil_from_days(now_days - days_ago);
+                        labels.push(format!("{m:02}/{d:02}"));
+                    }
+                    for drop in drops {
+                        if let Some((y, m, d)) = parse_iso_ymd(&drop.timestamp) {
+                            let age = now_days - days_from_civil(y, m, d);
+                            if age >= 0 && (age as usize) < buckets_n {
+                                let idx = buckets_n - 1 - age as usize;
+                                counts[idx] += 1;
+                                let tier = ore_tiers
+                                    .get(&drop.ore_key)
+                                    .map(String::as_str)
+                                    .unwrap_or("");
+                                if is_global_drop(tier, drop.variant) {
+                                    global_counts[idx] += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 1. Globals Curve (Line Chart)
                 t::card().inner_margin(Margin::same(16)).show(ui, |ui| {
                     ui.set_width((avail_w - 34.0).max(220.0));
-                    t::section(ui, "Luck Meter & Blocks Mined Analysis");
-                    if let Some(mult) = luck.luck_multiplier {
-                        let (verdict, color) = if mult >= 1.5 {
-                            (format!("{mult:.2}× luckier than average"), t::success())
-                        } else if mult >= 0.85 {
-                            (format!("{mult:.2}× (right around average)"), t::accent())
-                        } else {
-                            (format!("{mult:.2}× (below average luck)"), t::danger())
-                        };
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(
-                                RichText::new(&verdict)
-                                    .size(20.0)
-                                    .strong()
-                                    .color(color),
-                            );
-                        });
-                        ui.add_space(6.0);
-                        // Visual gauge from 0.2x (left) to 1.0x (center) to 5.0x (right)
-                        let gauge_w = ui.available_width().min(520.0);
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::vec2(gauge_w, 16.0), Sense::hover());
-                        let p = ui.painter();
-                        p.rect_filled(rect, CornerRadius::same(8), t::sunken());
-                        // Center 1.0x reference tick
-                        let mid_x = rect.center().x;
+                    ui.horizontal_wrapped(|ui| {
+                        t::section(ui, &format!("🌍 Globals Curve ({globals_count} total)"));
+                        ui.add_space(8.0);
+                        t::segmented(
+                            ui,
+                            &mut self.analytics_weekly,
+                            &[(false, "Last 14 Days"), (true, "Last 12 Weeks")],
+                        );
+                    });
+                    ui.label(
+                        RichText::new(
+                            "Globals = Unfathomable / Otherworldly / Imaginary / Zenith, Ionized/Spectral Enigmatic, or Spectral Transcendent.",
+                        )
+                        .size(11.5)
+                        .color(t::faint()),
+                    );
+                    ui.add_space(8.0);
+
+                    let max_g = global_counts.iter().copied().max().unwrap_or(1).max(1);
+                    let chart_w = ui.available_width().max(200.0);
+                    let chart_h = 148.0_f32;
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(chart_w, chart_h), Sense::hover());
+                    let p = ui.painter();
+                    p.rect_filled(rect, CornerRadius::same(8), t::sunken());
+
+                    let pad_x = 18.0;
+                    let pad_top = 22.0;
+                    let pad_bot = 24.0;
+                    let plot_w = (rect.width() - pad_x * 2.0).max(40.0);
+                    let plot_h = (rect.height() - pad_top - pad_bot).max(40.0);
+                    let bottom_y = rect.bottom() - pad_bot;
+
+                    // Subtle horizontal gridlines
+                    for g in 0..=2 {
+                        let gy = bottom_y - (g as f32 / 2.0) * plot_h;
                         p.line_segment(
-                            [
-                                egui::pos2(mid_x, rect.top() - 2.0),
-                                egui::pos2(mid_x, rect.bottom() + 2.0),
-                            ],
-                            Stroke::new(1.5_f32, t::muted()),
+                            [egui::pos2(rect.left() + pad_x, gy), egui::pos2(rect.right() - pad_x, gy)],
+                            Stroke::new(0.8_f32, t::border().gamma_multiply(0.45)),
                         );
-                        // Map log(mult) in [-1.6, +1.6] -> [0.0, 1.0]
-                        let frac = ((mult.ln() / 1.6) * 0.5 + 0.5).clamp(0.03, 0.97) as f32;
-                        let fill_rect = Rect::from_min_max(
-                            rect.min,
-                            egui::pos2(rect.left() + frac * rect.width(), rect.bottom()),
-                        );
-                        p.rect_filled(fill_rect, CornerRadius::same(8), color.gamma_multiply(0.55));
-                        p.circle_filled(
-                            egui::pos2(rect.left() + frac * rect.width(), rect.center().y),
-                            6.5,
-                            color,
-                        );
-                        ui.add_space(6.0);
-                        let avg_str = luck
-                            .avg_blocks_per_drop
-                            .map(format_u64_grouped)
-                            .unwrap_or_else(|| "—".into());
-                        ui.label(
-                            RichText::new(format!(
-                                "Based on {} consecutive drop intervals · {} blocks tracked · avg {} blocks/drop",
-                                luck.sample_pairs,
-                                format_u64_grouped(luck.blocks_tracked),
-                                avg_str
-                            ))
-                            .size(12.0)
-                            .color(t::muted()),
-                        );
+                    }
+
+                    let step = if buckets_n > 1 {
+                        plot_w / (buckets_n - 1) as f32
                     } else {
-                        ui.label(
-                            RichText::new(
-                                "Need at least 2 drops with 'Blocks Mined' recorded to compute your Luck Meter.",
-                            )
-                            .size(12.5)
-                            .color(t::muted()),
+                        plot_w
+                    };
+                    let mut pts: Vec<egui::Pos2> = Vec::with_capacity(buckets_n);
+                    for (i, &c) in global_counts.iter().enumerate() {
+                        let x = rect.left() + pad_x + i as f32 * step;
+                        let y = bottom_y - (c as f32 / max_g as f32) * plot_h;
+                        pts.push(egui::pos2(x, y));
+                    }
+
+                    // Line curve
+                    if pts.len() >= 2 {
+                        p.add(egui::Shape::line(
+                            pts.clone(),
+                            Stroke::new(2.5_f32, t::gold()),
+                        ));
+                    }
+                    // Points + value labels + x labels
+                    for (i, pt) in pts.iter().enumerate() {
+                        let c = global_counts[i];
+                        p.circle_filled(
+                            *pt,
+                            if c > 0 { 4.2 } else { 2.5 },
+                            if c > 0 { t::gold() } else { t::border() },
                         );
+                        if c > 0 {
+                            p.text(
+                                egui::pos2(pt.x, pt.y - 11.0),
+                                Align2::CENTER_CENTER,
+                                c.to_string(),
+                                FontId::monospace(10.0),
+                                t::gold(),
+                            );
+                        }
+                        if i % 2 == 0 || buckets_n <= 12 {
+                            p.text(
+                                egui::pos2(pt.x, rect.bottom() - 10.0),
+                                Align2::CENTER_CENTER,
+                                &labels[i],
+                                FontId::monospace(9.5),
+                                t::faint(),
+                            );
+                        }
                     }
                 });
 
@@ -370,62 +471,12 @@ impl App {
                 // 2. Drops Timeline Bar Chart (Daily 14d / Weekly 12w)
                 t::card().inner_margin(Margin::same(16)).show(ui, |ui| {
                     ui.set_width((avail_w - 34.0).max(220.0));
-                    ui.horizontal_wrapped(|ui| {
-                        t::section(ui, "Drops Timeline");
-                        ui.add_space(8.0);
-                        t::segmented(
-                            ui,
-                            &mut self.analytics_weekly,
-                            &[(false, "Last 14 Days"), (true, "Last 12 Weeks")],
-                        );
-                    });
-                    ui.add_space(8.0);
-
-                    let now_days = std::time::SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .map(|d| (d.as_secs() / 86_400) as i64)
-                        .unwrap_or(0);
-                    let buckets_n: usize = if self.analytics_weekly { 12 } else { 14 };
-                    let mut counts = vec![0usize; buckets_n];
-                    let mut labels: Vec<String> = Vec::with_capacity(buckets_n);
-
-                    if self.analytics_weekly {
-                        for i in 0..buckets_n {
-                            let weeks_ago = (buckets_n - 1 - i) as i64;
-                            let day_start = now_days - weeks_ago * 7;
-                            let (_, m, d) = civil_from_days(day_start);
-                            labels.push(format!("{m:02}/{d:02}"));
-                        }
-                        for drop in drops {
-                            if let Some((y, m, d)) = parse_iso_ymd(&drop.timestamp) {
-                                let age = now_days - days_from_civil(y, m, d);
-                                if age >= 0 {
-                                    let w = (age / 7) as usize;
-                                    if w < buckets_n {
-                                        counts[buckets_n - 1 - w] += 1;
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        for i in 0..buckets_n {
-                            let days_ago = (buckets_n - 1 - i) as i64;
-                            let (_, m, d) = civil_from_days(now_days - days_ago);
-                            labels.push(format!("{m:02}/{d:02}"));
-                        }
-                        for drop in drops {
-                            if let Some((y, m, d)) = parse_iso_ymd(&drop.timestamp) {
-                                let age = now_days - days_from_civil(y, m, d);
-                                if age >= 0 && (age as usize) < buckets_n {
-                                    counts[buckets_n - 1 - age as usize] += 1;
-                                }
-                            }
-                        }
-                    }
+                    t::section(ui, "Drops Timeline");
+                    ui.add_space(6.0);
 
                     let max_c = counts.iter().copied().max().unwrap_or(1).max(1);
                     let chart_w = ui.available_width().max(200.0);
-                    let chart_h = 140.0_f32;
+                    let chart_h = 136.0_f32;
                     let (rect, _) =
                         ui.allocate_exact_size(egui::vec2(chart_w, chart_h), Sense::hover());
                     let p = ui.painter();
@@ -480,7 +531,38 @@ impl App {
 
                 ui.add_space(10.0);
 
-                // 3. Breakdown by Rarity Tier & by World (side-by-side responsive)
+                // 3. Drops by Pickaxe (%)
+                if !pickaxe_rows.is_empty() {
+                    t::card().inner_margin(Margin::same(16)).show(ui, |ui| {
+                        ui.set_width((avail_w - 34.0).max(220.0));
+                        t::section(ui, "⛏ Drops by Pickaxe (%)");
+                        let denom = drops_with_pickaxe.max(1) as f32;
+                        for (pick, cnt) in &pickaxe_rows {
+                            let pct = (*cnt as f32 / denom) * 100.0;
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(pick)
+                                        .size(13.0)
+                                        .strong()
+                                        .color(t::text()),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.label(
+                                        RichText::new(format!("{cnt}  ({pct:.1}%)"))
+                                            .size(12.0)
+                                            .monospace()
+                                            .color(t::accent()),
+                                    );
+                                });
+                            });
+                            t::progress_bar(ui, *cnt as f32 / denom, t::accent());
+                            ui.add_space(6.0);
+                        }
+                    });
+                    ui.add_space(10.0);
+                }
+
+                // 4. Breakdown by Rarity Tier & by World (side-by-side responsive)
                 let mut tier_counts: HashMap<String, usize> = HashMap::new();
                 let mut world_counts: HashMap<String, usize> = HashMap::new();
                 for drop in drops {
@@ -577,231 +659,6 @@ impl App {
                     paint_breakdown(ui, "Drops by Rarity Tier", &tier_rows, true);
                     ui.add_space(10.0);
                     paint_breakdown(ui, "Drops by World", &world_rows, false);
-                }
-            });
-    }
-
-    // ------------------------------------------------------------------
-    // Tracker: Farm Sessions
-    // ------------------------------------------------------------------
-
-    pub(super) fn tracker_sessions(&mut self, ui: &mut Ui) {
-        let ctx = ui.ctx().clone();
-        ScrollArea::vertical()
-            .id_salt("tracker-sessions-scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let avail_w = (ui.available_width() - 8.0).max(260.0);
-
-                // Active / Start Session card
-                t::card().inner_margin(Margin::same(16)).show(ui, |ui| {
-                    ui.set_width((avail_w - 34.0).max(220.0));
-                    t::section(ui, "Farm Session Timer");
-
-                    if let Some(started) = self.session_started {
-                        let elapsed = started.elapsed().as_secs();
-                        if ctx.input(|i| i.focused) {
-                            ctx.request_repaint_after(Duration::from_secs(1));
-                        }
-                        let new_drops = self
-                            .save
-                            .discord_drops
-                            .len()
-                            .saturating_sub(self.session_start_drop_count);
-
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(
-                                RichText::new(format!("⏱  {}", format_hms(elapsed)))
-                                    .size(24.0)
-                                    .monospace()
-                                    .strong()
-                                    .color(t::accent()),
-                            );
-                            ui.add_space(12.0);
-                            ui.label(
-                                RichText::new(format!(
-                                    "Started {}  ·  {} drop(s) so far",
-                                    self.session_started_at, new_drops
-                                ))
-                                .size(13.0)
-                                .color(t::muted()),
-                            );
-                        });
-                        ui.add_space(10.0);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(
-                                RichText::new("End Blocks Mined:")
-                                    .size(12.5)
-                                    .color(t::muted()),
-                            );
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.session_end_blocks_input)
-                                    .desired_width(140.0)
-                                    .hint_text("e.g. 1250000"),
-                            );
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.session_note_input)
-                                    .desired_width(200.0)
-                                    .hint_text("Session note (optional)…"),
-                            );
-                        });
-                        ui.add_space(10.0);
-                        ui.horizontal_wrapped(|ui| {
-                            if t::primary_button(ui, "End & Save Session").clicked() {
-                                let end_b = self
-                                    .session_end_blocks_input
-                                    .replace([',', ' ', '_'], "")
-                                    .parse::<u64>()
-                                    .unwrap_or(self.save.max_blocks_mined.max(self.session_start_blocks));
-                                let rarest = self
-                                    .save
-                                    .discord_drops
-                                    .iter()
-                                    .take(new_drops)
-                                    .max_by(|a, b| a.rarity_value.total_cmp(&b.rarity_value))
-                                    .map(|d| format!("{} ({})", d.ore_name, d.rarity_text))
-                                    .unwrap_or_default();
-                                self.save.farm_sessions.insert(
-                                    0,
-                                    FarmSession {
-                                        started_at: self.session_started_at.clone(),
-                                        duration_secs: elapsed,
-                                        start_blocks: self.session_start_blocks,
-                                        end_blocks: end_b,
-                                        drops_count: new_drops,
-                                        rarest_drop: rarest,
-                                        note: self.session_note_input.trim().to_owned(),
-                                    },
-                                );
-                                self.session_started = None;
-                                self.session_note_input.clear();
-                                self.persist();
-                            }
-                            if t::danger_button(ui, "Cancel Session").clicked() {
-                                self.session_started = None;
-                            }
-                        });
-                    } else {
-                        ui.label(
-                            RichText::new(
-                                "Track how long you grind, how many blocks you mine, and what drops you pull during each session.",
-                            )
-                            .size(12.5)
-                            .color(t::muted()),
-                        );
-                        ui.add_space(8.0);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(
-                                RichText::new("Start Blocks Mined:")
-                                    .size(12.5)
-                                    .color(t::muted()),
-                            );
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.session_start_blocks_input)
-                                    .desired_width(140.0)
-                                    .hint_text(if self.save.max_blocks_mined > 0 {
-                                        "Auto from Tracker"
-                                    } else {
-                                        "e.g. 1200000"
-                                    }),
-                            );
-                            if t::primary_button(ui, "▶  Start Session").clicked() {
-                                let start_b = self
-                                    .session_start_blocks_input
-                                    .replace([',', ' ', '_'], "")
-                                    .parse::<u64>()
-                                    .unwrap_or(self.save.max_blocks_mined);
-                                self.session_start_blocks = start_b;
-                                self.session_start_blocks_input = if start_b > 0 {
-                                    start_b.to_string()
-                                } else {
-                                    String::new()
-                                };
-                                self.session_end_blocks_input.clear();
-                                self.session_start_drop_count = self.save.discord_drops.len();
-                                self.session_started_at = now_iso_utc();
-                                self.session_started = Some(Instant::now());
-                            }
-                        });
-                    }
-                });
-
-                ui.add_space(12.0);
-                t::section(
-                    ui,
-                    &format!("Session History ({})", self.save.farm_sessions.len()),
-                );
-                if self.save.farm_sessions.is_empty() {
-                    ui.label(
-                        RichText::new("No saved sessions yet.")
-                            .size(12.5)
-                            .color(t::faint()),
-                    );
-                } else {
-                    let mut remove_idx: Option<usize> = None;
-                    for (idx, s) in self.save.farm_sessions.iter().enumerate() {
-                        t::card().inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
-                            ui.set_width((avail_w - 30.0).max(220.0));
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(&s.started_at)
-                                        .size(13.5)
-                                        .strong()
-                                        .color(t::text()),
-                                );
-                                ui.label(
-                                    RichText::new(format!("·  Duration {}", format_hms(s.duration_secs)))
-                                        .size(12.5)
-                                        .monospace()
-                                        .color(t::accent()),
-                                );
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui.small_button("✕").on_hover_text("Delete session").clicked() {
-                                        remove_idx = Some(idx);
-                                    }
-                                });
-                            });
-                            ui.add_space(4.0);
-                            let mined = s.end_blocks.saturating_sub(s.start_blocks);
-                            let rate = if s.duration_secs > 0 && mined > 0 {
-                                format!(" ({} blk/min)", format_u64_grouped(mined * 60 / s.duration_secs))
-                            } else {
-                                String::new()
-                            };
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "Blocks mined: {}{rate}  ·  Drops: {}",
-                                        format_u64_grouped(mined),
-                                        s.drops_count
-                                    ))
-                                    .size(12.0)
-                                    .color(t::muted()),
-                                );
-                                if !s.rarest_drop.is_empty() {
-                                    ui.label(
-                                        RichText::new(format!("·  Rarest: {}", s.rarest_drop))
-                                            .size(12.0)
-                                            .color(t::gold()),
-                                    );
-                                }
-                            });
-                            if !s.note.is_empty() {
-                                ui.add_space(2.0);
-                                ui.label(
-                                    RichText::new(&s.note)
-                                        .size(11.5)
-                                        .italics()
-                                        .color(t::faint()),
-                                );
-                            }
-                        });
-                        ui.add_space(6.0);
-                    }
-                    if let Some(i) = remove_idx {
-                        self.save.farm_sessions.remove(i);
-                        self.persist();
-                    }
                 }
             });
     }
