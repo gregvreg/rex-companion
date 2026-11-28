@@ -15,6 +15,17 @@ pub(super) enum SocialTab {
     Chat,
     GlobalTrack,
     GroupTracker,
+    Leaderboard,
+}
+
+#[derive(PartialEq, Clone, Copy)]
+pub(super) enum LeaderboardSort {
+    Completion,
+    Globals,
+    Rarest,
+    BombSolo,
+    BombMulti,
+    BlocksMined,
 }
 
 impl App {
@@ -191,11 +202,52 @@ impl App {
                         _ => {}
                     }
                 }
+                CloudEvent::LeaderboardLoaded(list) => {
+                    self.cloud_leaderboard = list;
+                }
+                CloudEvent::ReactionsLoaded(list) => {
+                    self.cloud_reactions = list;
+                }
                 CloudEvent::BombRoomError(err) => {
                     self.bomb_joining = false;
                     self.bomb_poll_inflight = false;
                     if !err.is_empty() {
                         self.bomb_feedback = format!("✕ {err}");
+                    }
+                }
+                CloudEvent::DuelRoomJoined(room) => {
+                    self.duel_joining = false;
+                    self.duel_poll_inflight = false;
+                    self.duel_started_local = Instant::now();
+                    self.duel_feedback.clear();
+                    self.duel_room = Some(room);
+                }
+                CloudEvent::DuelRoomPolled(opt_room) => {
+                    self.duel_poll_inflight = false;
+                    let Some(cur) = self.duel_room.as_ref() else {
+                        continue;
+                    };
+                    match opt_room {
+                        Some(incoming) if incoming.code == cur.code => {
+                            if incoming.state_json.rev >= cur.state_json.rev {
+                                if cur.status != "playing" && incoming.status == "playing" {
+                                    self.duel_started_local = Instant::now();
+                                }
+                                self.duel_room = Some(incoming);
+                            }
+                        }
+                        None => {
+                            self.duel_room = None;
+                            self.duel_feedback = "Duel was closed.".into();
+                        }
+                        _ => {}
+                    }
+                }
+                CloudEvent::DuelRoomError(err) => {
+                    self.duel_joining = false;
+                    self.duel_poll_inflight = false;
+                    if !err.is_empty() {
+                        self.duel_feedback = format!("✕ {err}");
                     }
                 }
             }
@@ -206,6 +258,8 @@ impl App {
             cloud::spawn_download_save(sess.clone(), self.cloud_tx.clone(), ctx.clone());
             cloud::spawn_fetch_friends(sess.clone(), self.cloud_tx.clone(), ctx.clone());
             cloud::spawn_fetch_group_drops(sess.clone(), self.cloud_tx.clone(), ctx.clone());
+            cloud::spawn_fetch_reactions(sess.clone(), self.cloud_tx.clone(), ctx.clone());
+            cloud::spawn_fetch_leaderboard(sess.clone(), self.cloud_tx.clone(), ctx.clone());
             cloud::spawn_fetch_messages(
                 sess,
                 self.cloud_chat_peer.clone(),
@@ -215,6 +269,23 @@ impl App {
         }
         if auto_upload_initial && self.cloud_logged_in() {
             self.trigger_cloud_upload(ctx);
+        }
+
+        // Presence heartbeat every 45s (or when activity changes) while focused
+        if self.cloud_logged_in() && ctx.input(|i| i.focused) {
+            let act = self.current_activity_label();
+            let now = Instant::now();
+            if now >= self.cloud_next_presence || act != self.cloud_last_activity {
+                self.cloud_next_presence = now + Duration::from_secs(45);
+                self.cloud_last_activity = act.clone();
+                let title = self.active_title_display();
+                cloud::spawn_heartbeat_presence(
+                    self.cloud_session(),
+                    act,
+                    title,
+                    self.cloud_tx.clone(),
+                );
+            }
         }
 
         // Automatic debounced cloud save upload after any local change
@@ -231,7 +302,7 @@ impl App {
             }
         }
 
-        // Gentle auto-refresh for Chat & Group Tracker ONLY when on that tab and window is focused
+        // Gentle auto-refresh for Chat, Global Track, Group Tracker ONLY when focused
         if self.cloud_logged_in()
             && self.page == Page::Social
             && ctx.input(|i| i.focused)
@@ -248,11 +319,9 @@ impl App {
                     );
                 }
                 SocialTab::GlobalTrack | SocialTab::GroupTracker => {
-                    cloud::spawn_fetch_group_drops(
-                        self.cloud_session(),
-                        self.cloud_tx.clone(),
-                        ctx.clone(),
-                    );
+                    let sess = self.cloud_session();
+                    cloud::spawn_fetch_group_drops(sess.clone(), self.cloud_tx.clone(), ctx.clone());
+                    cloud::spawn_fetch_reactions(sess, self.cloud_tx.clone(), ctx.clone());
                 }
                 _ => {}
             }
@@ -274,10 +343,12 @@ impl App {
             );
         }
         let (done, total) = progress(&self.data.ores, &self.save.completed, None, None);
-        let rarest = self
-            .rarest_discord_drop()
+        let rarest_opt = self.rarest_discord_drop().cloned();
+        let rarest = rarest_opt
+            .as_ref()
             .map(|d| format!("{} ({})", d.ore_name, d.rarity_text))
             .unwrap_or_default();
+        let rarest_val = rarest_opt.map(|d| d.rarity_value).unwrap_or(0.0);
         let display_name = if self.save.profile_name.trim().is_empty() {
             self.save.cloud_username.clone()
         } else {
@@ -285,6 +356,12 @@ impl App {
         };
         let mut keys: Vec<String> = self.save.completed.iter().cloned().collect();
         keys.sort();
+        let bomb_solo_best = self
+            .save
+            .records
+            .get("layer_bomb_solo")
+            .copied()
+            .unwrap_or(0) as u32;
         let profile = CloudProfile {
             id: self.save.cloud_user_id.clone(),
             username: self.save.cloud_username.clone(),
@@ -294,6 +371,14 @@ impl App {
             total_count: total,
             rarest_drop: rarest,
             updated_at: String::new(),
+            globals_count: self.count_globals(),
+            rarest_value: rarest_val,
+            blocks_mined: self.save.max_blocks_mined,
+            bomb_solo_best,
+            bomb_multi_wins: self.save.bomb_multi_wins,
+            activity: self.current_activity_label(),
+            last_seen_at: String::new(),
+            active_title: self.active_title_display(),
         };
         self.cloud_busy = true;
         self.cloud_status = "Uploading save to cloud…".into();
@@ -375,7 +460,7 @@ impl App {
         t::header(
             ui,
             "Social & Cloud",
-            "Automatic cloud sync, friends, real-time chat, Global Track, and Group Tracker.",
+            "Automatic cloud sync, friends, real-time chat, Global Track, Group Tracker, and Leaderboards.",
         );
 
         let prev_tab = self.social_tab;
@@ -389,6 +474,7 @@ impl App {
                     (SocialTab::Chat, "Chat"),
                     (SocialTab::GlobalTrack, "🌍 Global Track"),
                     (SocialTab::GroupTracker, "Group Tracker"),
+                    (SocialTab::Leaderboard, "🏆 Leaderboard"),
                 ],
             );
             if !self.cloud_status.is_empty() {
@@ -419,11 +505,17 @@ impl App {
                     );
                 }
                 SocialTab::GlobalTrack => {
-                    cloud::spawn_fetch_group_drops(sess, self.cloud_tx.clone(), ctx.clone());
+                    cloud::spawn_fetch_group_drops(sess.clone(), self.cloud_tx.clone(), ctx.clone());
+                    cloud::spawn_fetch_reactions(sess, self.cloud_tx.clone(), ctx.clone());
                 }
                 SocialTab::GroupTracker => {
                     cloud::spawn_fetch_friends(sess.clone(), self.cloud_tx.clone(), ctx.clone());
-                    cloud::spawn_fetch_group_drops(sess, self.cloud_tx.clone(), ctx.clone());
+                    cloud::spawn_fetch_group_drops(sess.clone(), self.cloud_tx.clone(), ctx.clone());
+                    cloud::spawn_fetch_reactions(sess, self.cloud_tx.clone(), ctx.clone());
+                }
+                SocialTab::Leaderboard => {
+                    cloud::spawn_fetch_friends(sess.clone(), self.cloud_tx.clone(), ctx.clone());
+                    cloud::spawn_fetch_leaderboard(sess, self.cloud_tx.clone(), ctx.clone());
                 }
                 SocialTab::Account => {}
             }
@@ -434,7 +526,7 @@ impl App {
             t::card().inner_margin(Margin::same(18)).show(ui, |ui| {
                 ui.set_width(ui.available_width().min(540.0));
                 ui.label(
-                    RichText::new("Sign in or create a free account in Account & Sync to use Friends, Chat, Global Track, and Group Tracker.")
+                    RichText::new("Sign in or create a free account in Account & Sync to use Friends, Chat, Global Track, Group Tracker, and Leaderboards.")
                         .color(t::muted()),
                 );
                 ui.add_space(10.0);
@@ -451,6 +543,7 @@ impl App {
             SocialTab::Chat => self.social_chat(ui, &ctx),
             SocialTab::GlobalTrack => self.social_global_track(ui, &ctx),
             SocialTab::GroupTracker => self.social_group_tracker(ui, &ctx),
+            SocialTab::Leaderboard => self.social_leaderboard(ui, &ctx),
         }
     }
 
@@ -734,13 +827,34 @@ impl App {
                             ui.set_width((max_w - 30.0).max(220.0));
                             ui.horizontal(|ui| {
                                 ui.vertical(|ui| {
-                                    ui.horizontal(|ui| {
+                                    let (online, presence_lbl) = v22::format_presence(
+                                        &f.profile.last_seen_at,
+                                        &f.profile.activity,
+                                    );
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(
+                                            RichText::new("●")
+                                                .size(11.0)
+                                                .color(if online {
+                                                    t::success()
+                                                } else {
+                                                    t::faint()
+                                                }),
+                                        );
                                         ui.label(
                                             RichText::new(format!("@{}", f.profile.username))
                                                 .size(15.0)
                                                 .strong()
                                                 .color(t::text()),
                                         );
+                                        if !f.profile.active_title.is_empty() {
+                                            ui.label(
+                                                RichText::new(&f.profile.active_title)
+                                                    .size(11.0)
+                                                    .strong()
+                                                    .color(t::gold()),
+                                            );
+                                        }
                                         if f.profile.total_count > 0 {
                                             ui.label(
                                                 RichText::new(format!(
@@ -753,16 +867,23 @@ impl App {
                                             );
                                         }
                                     });
-                                    if !f.profile.rarest_drop.is_empty() {
+                                    ui.horizontal_wrapped(|ui| {
                                         ui.label(
-                                            RichText::new(format!(
-                                                "Rarest: {}",
-                                                f.profile.rarest_drop
-                                            ))
-                                            .size(11.5)
-                                            .color(t::gold()),
+                                            RichText::new(presence_lbl)
+                                                .size(11.5)
+                                                .color(if online { t::success() } else { t::faint() }),
                                         );
-                                    }
+                                        if !f.profile.rarest_drop.is_empty() {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "·  Rarest: {}",
+                                                    f.profile.rarest_drop
+                                                ))
+                                                .size(11.5)
+                                                .color(t::gold()),
+                                            );
+                                        }
+                                    });
                                 });
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if ui.small_button("✕").on_hover_text("Remove friend").clicked() {
@@ -912,6 +1033,7 @@ impl App {
         let mut reply_click: Option<(String, String)> = None;
         let mut delete_click: Option<String> = None;
         let mut join_room_click: Option<String> = None;
+        let mut join_duel_click: Option<String> = None;
 
         t::card().inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -947,6 +1069,15 @@ impl App {
                                     .collect();
                                 (code.len() == 6).then_some(code)
                             });
+                            // Detect Quiz Duel invite codes like "Join duel: ABC123"
+                            let duel_code = m.body.find("Join duel: ").and_then(|pos| {
+                                let after = &m.body[pos + "Join duel: ".len()..];
+                                let code: String = after
+                                    .chars()
+                                    .take_while(|c| c.is_ascii_alphanumeric())
+                                    .collect();
+                                (code.len() == 6).then_some(code)
+                            });
 
                             let (reply_line, main_body) = if let Some(rest) = m.body.strip_prefix("> ") {
                                 if let Some((q, b)) = rest.split_once('\n') {
@@ -966,7 +1097,7 @@ impl App {
                             ui.with_layout(layout, |ui| {
                                 Frame::new()
                                     .fill(if is_me {
-                                        t::accent().gamma_multiply(0.14)
+                                        t::accent().gamma_multiply(0.16)
                                     } else {
                                         t::raised()
                                     })
@@ -1026,7 +1157,7 @@ impl App {
                                                 Frame::new()
                                                     .fill(t::sunken())
                                                     .corner_radius(CornerRadius::same(5))
-                                                    .inner_margin(Margin::symmetric(6, 3))
+                                                    .inner_margin(Margin::symmetric(8, 3))
                                                     .show(ui, |ui| {
                                                         ui.label(
                                                             RichText::new(q)
@@ -1053,6 +1184,17 @@ impl App {
                                                     join_room_click = Some(code);
                                                 }
                                             }
+                                            if let Some(code) = duel_code {
+                                                ui.add_space(4.0);
+                                                if t::primary_button(
+                                                    ui,
+                                                    &format!("⚔️ Join Quiz Duel ({code})"),
+                                                )
+                                                .clicked()
+                                                {
+                                                    join_duel_click = Some(code);
+                                                }
+                                            }
                                         });
                                     });
                             });
@@ -1076,6 +1218,10 @@ impl App {
         }
         if let Some(code) = join_room_click {
             self.join_bomb_room_by_code(ctx, code);
+            return;
+        }
+        if let Some(code) = join_duel_click {
+            self.join_duel_room_by_code(ctx, code);
             return;
         }
 
@@ -1482,6 +1628,7 @@ impl App {
         }
 
         let card_w = ui.available_width().min(660.0);
+        let mut react_click: Option<(String, String, bool)> = None;
         ScrollArea::vertical()
             .id_salt("social-group-drops")
             .auto_shrink([false, false])
@@ -1554,6 +1701,10 @@ impl App {
                                         ));
                                     }
                                     ui.label(RichText::new(meta).size(11.5).color(t::muted()));
+                                    ui.add_space(4.0);
+                                    if let Some(ev) = self.paint_reaction_bar(ui, &d.id) {
+                                        react_click = Some(ev);
+                                    }
                                 });
                             });
                         });
@@ -1570,6 +1721,9 @@ impl App {
                     }
                 }
             });
+        if let Some((drop_id, emoji, remove)) = react_click {
+            self.apply_reaction_click(ctx, drop_id, emoji, remove);
+        }
     }
 
     fn social_global_track(&mut self, ui: &mut Ui, ctx: &egui::Context) {
@@ -1647,6 +1801,7 @@ impl App {
         }
 
         let card_w = ui.available_width().min(720.0);
+        let mut react_click: Option<(String, String, bool)> = None;
         ScrollArea::vertical()
             .id_salt("social-global-track")
             .auto_shrink([false, false])
@@ -1794,6 +1949,10 @@ impl App {
                                         }
                                         ui.end_row();
                                     });
+                                ui.add_space(6.0);
+                                if let Some(ev) = self.paint_reaction_bar(ui, &d.id) {
+                                    react_click = Some(ev);
+                                }
                             });
                         });
 
@@ -1808,6 +1967,274 @@ impl App {
                         ui.painter()
                             .rect_filled(stripe, CornerRadius::same(2), stripe_col);
                     }
+                }
+            });
+        if let Some((drop_id, emoji, remove)) = react_click {
+            self.apply_reaction_click(ctx, drop_id, emoji, remove);
+        }
+    }
+
+    fn paint_reaction_bar(&self, ui: &mut Ui, drop_id: &str) -> Option<(String, String, bool)> {
+        const EMOJIS: &[&str] = &["🔥", "💀", "🍀", "👑"];
+        let mut clicked: Option<(String, String, bool)> = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
+            for &em in EMOJIS {
+                let mut count = 0usize;
+                let mut mine = false;
+                for r in &self.cloud_reactions {
+                    if r.drop_id == drop_id && r.emoji == em {
+                        count += 1;
+                        if r.user_id == self.save.cloud_user_id {
+                            mine = true;
+                        }
+                    }
+                }
+                let lbl = if count > 0 {
+                    format!("{em} {count}")
+                } else {
+                    em.to_owned()
+                };
+                let btn = egui::Button::new(
+                    RichText::new(lbl)
+                        .size(11.5)
+                        .color(if mine { t::accent() } else { t::muted() }),
+                )
+                .fill(if mine {
+                    t::accent().gamma_multiply(0.16)
+                } else {
+                    t::sunken()
+                })
+                .stroke(Stroke::new(
+                    1.0_f32,
+                    if mine {
+                        t::accent().gamma_multiply(0.6)
+                    } else {
+                        t::border()
+                    },
+                ))
+                .corner_radius(CornerRadius::same(255));
+                if ui.add(btn).clicked() {
+                    clicked = Some((drop_id.to_owned(), em.to_owned(), mine));
+                }
+            }
+        });
+        clicked
+    }
+
+    fn apply_reaction_click(
+        &mut self,
+        ctx: &egui::Context,
+        drop_id: String,
+        emoji: String,
+        remove: bool,
+    ) {
+        if remove {
+            self.cloud_reactions.retain(|r| {
+                !(r.drop_id == drop_id
+                    && r.emoji == emoji
+                    && r.user_id == self.save.cloud_user_id)
+            });
+        } else {
+            self.cloud_reactions.push(cloud::DropReaction {
+                drop_id: drop_id.clone(),
+                user_id: self.save.cloud_user_id.clone(),
+                emoji: emoji.clone(),
+            });
+        }
+        cloud::spawn_toggle_reaction(
+            self.cloud_session(),
+            drop_id,
+            emoji,
+            remove,
+            self.cloud_tx.clone(),
+            ctx.clone(),
+        );
+    }
+
+    fn social_leaderboard(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        ui.horizontal_wrapped(|ui| {
+            t::segmented(
+                ui,
+                &mut self.cloud_lb_friends_only,
+                &[(false, "🌍 Everyone"), (true, "👥 Friends + Me")],
+            );
+            ui.add_space(6.0);
+            t::segmented(
+                ui,
+                &mut self.cloud_lb_sort,
+                &[
+                    (LeaderboardSort::Completion, "Completion %"),
+                    (LeaderboardSort::Globals, "Globals"),
+                    (LeaderboardSort::Rarest, "Rarest Drop"),
+                    (LeaderboardSort::BombSolo, "Bomb Solo"),
+                    (LeaderboardSort::BombMulti, "Bomb Wins"),
+                    (LeaderboardSort::BlocksMined, "Blocks Mined"),
+                ],
+            );
+            ui.add_space(6.0);
+            if ui.button("↻ Refresh").clicked() {
+                let sess = self.cloud_session();
+                cloud::spawn_fetch_leaderboard(sess, self.cloud_tx.clone(), ctx.clone());
+            }
+        });
+        ui.add_space(10.0);
+
+        let friend_ids: HashSet<&str> = self
+            .cloud_friends
+            .iter()
+            .filter(|f| f.status == "accepted")
+            .map(|f| f.profile.id.as_str())
+            .collect();
+
+        let mut rows: Vec<CloudProfile> = self
+            .cloud_leaderboard
+            .iter()
+            .filter(|p| {
+                !self.cloud_lb_friends_only
+                    || p.id == self.save.cloud_user_id
+                    || friend_ids.contains(p.id.as_str())
+            })
+            .cloned()
+            .collect();
+
+        let sort = self.cloud_lb_sort;
+        rows.sort_by(|a, b| match sort {
+            LeaderboardSort::Completion => {
+                let pa = ratio(a.completed_count, a.total_count);
+                let pb = ratio(b.completed_count, b.total_count);
+                pb.total_cmp(&pa)
+                    .then_with(|| b.completed_count.cmp(&a.completed_count))
+            }
+            LeaderboardSort::Globals => b
+                .globals_count
+                .cmp(&a.globals_count)
+                .then_with(|| b.rarest_value.total_cmp(&a.rarest_value)),
+            LeaderboardSort::Rarest => b.rarest_value.total_cmp(&a.rarest_value),
+            LeaderboardSort::BombSolo => b.bomb_solo_best.cmp(&a.bomb_solo_best),
+            LeaderboardSort::BombMulti => b.bomb_multi_wins.cmp(&a.bomb_multi_wins),
+            LeaderboardSort::BlocksMined => b.blocks_mined.cmp(&a.blocks_mined),
+        });
+
+        if rows.is_empty() {
+            t::card().inner_margin(Margin::same(16)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new("No players on the leaderboard yet. Click Refresh or sync your save!")
+                        .color(t::muted()),
+                );
+            });
+            return;
+        }
+
+        let max_w = ui.available_width().min(740.0);
+        ScrollArea::vertical()
+            .id_salt("social-leaderboard")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_max_width(max_w);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                for (rank, prof) in rows.iter().enumerate() {
+                    let is_me = prof.id == self.save.cloud_user_id;
+                    let medal = match rank {
+                        0 => "🥇".to_owned(),
+                        1 => "🥈".to_owned(),
+                        2 => "🥉".to_owned(),
+                        _ => format!("#{}", rank + 1),
+                    };
+                    let (online, presence) =
+                        v22::format_presence(&prof.last_seen_at, &prof.activity);
+                    let metric_val = match sort {
+                        LeaderboardSort::Completion => {
+                            let pct = ratio(prof.completed_count, prof.total_count) * 100.0;
+                            format!(
+                                "{pct:.1}% ({}/{})",
+                                prof.completed_count, prof.total_count
+                            )
+                        }
+                        LeaderboardSort::Globals => format!("🌍 {} globals", prof.globals_count),
+                        LeaderboardSort::Rarest => {
+                            if prof.rarest_drop.is_empty() {
+                                "—".into()
+                            } else {
+                                prof.rarest_drop.clone()
+                            }
+                        }
+                        LeaderboardSort::BombSolo => format!("💣 {} best", prof.bomb_solo_best),
+                        LeaderboardSort::BombMulti => format!("🏆 {} wins", prof.bomb_multi_wins),
+                        LeaderboardSort::BlocksMined => {
+                            if prof.blocks_mined > 0 {
+                                format!("⛏ {}", format_u64_grouped(prof.blocks_mined))
+                            } else {
+                                "—".into()
+                            }
+                        }
+                    };
+
+                    Frame::new()
+                        .fill(if is_me {
+                            t::accent().gamma_multiply(0.12)
+                        } else {
+                            t::card_bg()
+                        })
+                        .stroke(Stroke::new(
+                            if is_me { 1.4_f32 } else { 1.0_f32 },
+                            if is_me {
+                                t::accent().gamma_multiply(0.55)
+                            } else {
+                                t::border()
+                            },
+                        ))
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(Margin::symmetric(14, 10))
+                        .show(ui, |ui| {
+                            ui.set_width((max_w - 30.0).max(240.0));
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new(&medal)
+                                        .size(16.0)
+                                        .strong()
+                                        .color(if rank < 3 { t::gold() } else { t::muted() }),
+                                );
+                                ui.label(
+                                    RichText::new("●")
+                                        .size(10.0)
+                                        .color(if online { t::success() } else { t::faint() }),
+                                );
+                                ui.label(
+                                    RichText::new(format!("@{}", prof.username))
+                                        .size(14.5)
+                                        .strong()
+                                        .color(t::text()),
+                                );
+                                if !prof.active_title.is_empty() {
+                                    ui.label(
+                                        RichText::new(&prof.active_title)
+                                            .size(11.0)
+                                            .strong()
+                                            .color(t::gold()),
+                                    );
+                                }
+                                ui.label(
+                                    RichText::new(format!("· {presence}"))
+                                        .size(11.0)
+                                        .color(if online { t::success() } else { t::faint() }),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.small_button("Profile").clicked() {
+                                        self.cloud_view_profile = Some(prof.clone());
+                                    }
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        RichText::new(metric_val)
+                                            .size(13.0)
+                                            .monospace()
+                                            .strong()
+                                            .color(t::accent()),
+                                    );
+                                });
+                            });
+                        });
                 }
             });
     }

@@ -977,7 +977,17 @@ impl App {
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     t::section(ui, "Release Logs");
-                    let logs: [(&str, &[&str]); 14] = [
+                    let logs: [(&str, &[&str]); 15] = [
+                        (
+                            "v2.2.0",
+                            &[
+                                "Leaderboards (Global & Friends) in Social & Cloud: rank players by Completion %, Globals, Rarest Drop, Layer Bomb Solo/Multi Wins, and Blocks Mined.",
+                                "Drop Reactions (🔥 💀 🍀 👑) on Global Track & Group Tracker cards + Real-time Online Status (green dot, live activity, Last seen) on Friends & Leaderboards.",
+                                "Community Titles (Global Hunter, Zenith Seeker, Layer Bomb Champion, Pickaxe Collector…) + Custom Goals & Challenges with live progress bars on Profile.",
+                                "Sound Alerts & special notifications for Globals and Wishlist targets + Pickaxe Comparator (Drops %, Globals & Rarest drop per pickaxe) + 📸 Global Flex Card PNG/Clipboard export.",
+                                "Layer Bomb Hardcore Mode (1 life, 8s, Rare+ only), Tier Bomb Mode (Rarity Tier target), toggleable Autocomplete Hints, Multiplayer Match History + new ⚔️ 1v1 Online Quiz Race Duel!",
+                            ],
+                        ),
                         (
                             "v2.1.2",
                             &[
@@ -2679,6 +2689,7 @@ impl App {
 
         // Vertical single-column feed like Discord
         let card_w = ui.available_width().min(660.0);
+        let mut flex_pick: Option<(discord::DiscordDrop, String)> = None;
         ScrollArea::vertical()
             .id_salt("tracker-cards")
             .auto_shrink([false, false])
@@ -2689,9 +2700,15 @@ impl App {
                         .get(&drop.ore_key)
                         .map(String::as_str)
                         .unwrap_or("");
-                    self.paint_discord_drop_card(ui, idx, drop, tier, card_w);
+                    if self.paint_discord_drop_card(ui, idx, drop, tier, card_w) {
+                        flex_pick = Some(((*drop).clone(), tier.to_owned()));
+                    }
                 }
             });
+        if let Some(pick) = flex_pick {
+            self.flex_card_drop = Some(pick);
+            self.share_feedback.clear();
+        }
     }
 
     fn paint_discord_drop_card(
@@ -2701,7 +2718,8 @@ impl App {
         drop: &discord::DiscordDrop,
         tier: &str,
         width: f32,
-    ) {
+    ) -> bool {
+        let mut flex_clicked = false;
         let stripe_gradient = t::tier_gradient(tier);
         let stripe_color = if tier.is_empty() {
             t::accent()
@@ -2722,7 +2740,7 @@ impl App {
             .show(ui, |ui| {
                 ui.set_width((width - 32.0).max(260.0));
                 ui.vertical(|ui| {
-                    // Header: icon + title + variant + tier + timestamp
+                    // Header: icon + title + variant + tier + timestamp + Flex Card button
                     ui.horizontal(|ui| {
                         t::ore_icon(ui, &self.icons, &drop.ore_name, 34.0);
                         ui.vertical(|ui| {
@@ -2754,6 +2772,13 @@ impl App {
                                 }
                                 if drop.variant != discord::Variant::Normal {
                                     t::variant_badge(ui, drop.variant);
+                                }
+                                if ui
+                                    .small_button("📸 Flex Card")
+                                    .on_hover_text("Export a Discord-ready Global Flex Card image")
+                                    .clicked()
+                                {
+                                    flex_clicked = true;
                                 }
                             });
                             ui.horizontal_wrapped(|ui| {
@@ -2846,6 +2871,7 @@ impl App {
             ui.painter()
                 .rect_filled(stripe, CornerRadius::same(2), stripe_color);
         }
+        flex_clicked
     }
 
     // ------------------------------------------------------------------
@@ -3404,6 +3430,10 @@ impl App {
             }
         }
         ui.add_space(6.0);
+        self.profile_titles_section(ui);
+        ui.add_space(10.0);
+        self.profile_goals_section(ui);
+        ui.add_space(10.0);
 
         ui.horizontal(|ui| {
             t::segmented(
@@ -3629,6 +3659,7 @@ impl App {
                     (MiniGame::WorldLayer, "World / Layer"),
                     (MiniGame::Zoomed, "Zoomed Quiz"),
                     (MiniGame::LayerBomb, "Layer Bomb"),
+                    (MiniGame::Duel, "⚔️ 1v1 Duel"),
                 ],
             );
         });
@@ -3640,6 +3671,7 @@ impl App {
             MiniGame::WorldLayer => self.world_layer_quiz(ui),
             MiniGame::Zoomed => self.zoomed_quiz(ui),
             MiniGame::LayerBomb => self.layer_bomb_game(ui),
+            MiniGame::Duel => self.quiz_duel_game(ui),
         }
     }
 
@@ -4528,6 +4560,7 @@ impl App {
                     ui.add_space(8.0);
                     let prev_auto = self.save.discord_auto_sync;
                     let prev_notif = self.save.discord_notifications;
+                    let prev_sound = self.save.sound_alerts;
                     ui.horizontal_wrapped(|ui| {
                         t::toggle_chip(
                             ui,
@@ -4538,6 +4571,11 @@ impl App {
                             ui,
                             &mut self.save.discord_notifications,
                             "Desktop notifications",
+                        );
+                        t::toggle_chip(
+                            ui,
+                            &mut self.save.sound_alerts,
+                            "🔊 Sound alerts (Globals & Wishlist)",
                         );
                         let can_sync = self.discord_configured() && !self.discord_syncing;
                         if ui
@@ -4553,13 +4591,38 @@ impl App {
                             self.start_discord_sync(&ctx, discord::SyncMode::FullHistory);
                         }
                     });
+                    if self.save.sound_alerts {
+                        ui.add_space(6.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new("Custom sound (.wav/.oga, optional):")
+                                    .size(12.0)
+                                    .color(t::muted()),
+                            );
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut self.save.custom_sound_path)
+                                        .desired_width(240.0)
+                                        .hint_text("Leave empty for built-in chime"),
+                                )
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                            if ui.small_button("🔊 Test Sound").clicked() {
+                                discord::play_alert_sound(&self.save.custom_sound_path, true);
+                            }
+                        });
+                    }
                     if self.save.discord_auto_sync != prev_auto {
                         changed = true;
                         if self.save.discord_auto_sync {
                             self.discord_next_sync = Instant::now();
                         }
                     }
-                    if self.save.discord_notifications != prev_notif {
+                    if self.save.discord_notifications != prev_notif
+                        || self.save.sound_alerts != prev_sound
+                    {
                         changed = true;
                     }
                     if changed {

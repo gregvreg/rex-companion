@@ -181,6 +181,79 @@ pub fn send_desktop_notification(title: &str, body: &str) {
     });
 }
 
+pub fn play_alert_sound(custom_path: &str, is_global: bool) {
+    let custom = custom_path.trim().to_owned();
+    thread::spawn(move || {
+        #[cfg(not(windows))]
+        {
+            if !custom.is_empty() && std::path::Path::new(&custom).is_file() {
+                let ok = Command::new("paplay")
+                    .arg(&custom)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success());
+                if !ok {
+                    let _ = Command::new("aplay")
+                        .arg(&custom)
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
+                return;
+            }
+            let candidates: &[&str] = if is_global {
+                &[
+                    "/usr/share/sounds/freedesktop/stereo/complete.oga",
+                    "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga",
+                    "/usr/share/sounds/freedesktop/stereo/bell.oga",
+                ]
+            } else {
+                &[
+                    "/usr/share/sounds/freedesktop/stereo/message.oga",
+                    "/usr/share/sounds/freedesktop/stereo/bell.oga",
+                ]
+            };
+            for path in candidates {
+                if std::path::Path::new(path).is_file() {
+                    let _ = Command::new("paplay")
+                        .arg(path)
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                    return;
+                }
+            }
+            let _ = std::io::stdout().write_all(b"\x07");
+        }
+        #[cfg(windows)]
+        {
+            let script = if !custom.is_empty() && std::path::Path::new(&custom).is_file() {
+                let esc = custom.replace('\'', "''");
+                format!("(New-Object Media.SoundPlayer '{}').PlaySync()", esc)
+            } else if is_global {
+                "[console]::beep(880,120); [console]::beep(1174,140); [console]::beep(1568,200)".into()
+            } else {
+                "[console]::beep(784,130); [console]::beep(1046,160)".into()
+            };
+            let mut cmd = Command::new("powershell.exe");
+            crate::no_window(&mut cmd);
+            let _ = cmd
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    &script,
+                ])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    });
+}
+
 pub fn spawn_sync(
     config: DiscordConfig,
     ores: Vec<Ore>,

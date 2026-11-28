@@ -10,9 +10,11 @@ mod social;
 mod theme;
 mod updater;
 mod v15;
+mod v22;
 
 use calamine::{open_workbook_auto, Data, Reader};
 use eframe::egui;
+use rand::seq::SliceRandom;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -118,6 +120,12 @@ struct Save {
     cloud_email: String,
     cloud_username: String,
     cloud_last_sync_at: String,
+    active_title: String,
+    custom_goals: Vec<v22::CustomGoal>,
+    sound_alerts: bool,
+    custom_sound_path: String,
+    bomb_multi_wins: u32,
+    bomb_history: Vec<v22::BombMatchRecord>,
 }
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
@@ -138,6 +146,7 @@ enum MiniGame {
     WorldLayer,
     Zoomed,
     LayerBomb,
+    Duel,
 }
 #[derive(PartialEq, Clone, Copy)]
 enum MemoryDifficulty {
@@ -323,7 +332,16 @@ struct App {
     cloud_dirty_at: std::cell::Cell<Option<Instant>>,
     cloud_applying_remote: std::cell::Cell<bool>,
     cloud_startup_sync: bool,
+    cloud_leaderboard: Vec<cloud::CloudProfile>,
+    cloud_lb_friends_only: bool,
+    cloud_lb_sort: social::LeaderboardSort,
+    cloud_reactions: Vec<cloud::DropReaction>,
+    cloud_next_presence: Instant,
+    cloud_last_activity: String,
     bomb_mode: bomb::BombMode,
+    bomb_rules: bomb::BombRules,
+    bomb_hints_enabled: bool,
+    bomb_last_recorded: String,
     bomb_solo_active: bool,
     bomb_solo_over: bool,
     bomb_solo_lives: u8,
@@ -344,6 +362,20 @@ struct App {
     bomb_turn_rev: u64,
     bomb_turn_started: Instant,
     bomb_timeout_sent_rev: u64,
+    duel_quiz_kind: v22::DuelQuizKind,
+    duel_room: Option<cloud::DuelRoom>,
+    duel_join_code: String,
+    duel_feedback: String,
+    duel_joining: bool,
+    duel_poll_inflight: bool,
+    duel_next_poll: Instant,
+    duel_started_local: Instant,
+    goal_kind_idx: usize,
+    goal_world: String,
+    goal_layer: String,
+    goal_tier: String,
+    goal_target_input: String,
+    flex_card_drop: Option<(discord::DiscordDrop, String)>,
     backup_status: String,
     update_tx: Sender<updater::UpdateEvent>,
     update_rx: Receiver<updater::UpdateEvent>,
@@ -1588,7 +1620,16 @@ impl App {
             cloud_dirty_at: std::cell::Cell::new(None),
             cloud_applying_remote: std::cell::Cell::new(false),
             cloud_startup_sync: false,
+            cloud_leaderboard: Vec::new(),
+            cloud_lb_friends_only: false,
+            cloud_lb_sort: social::LeaderboardSort::Completion,
+            cloud_reactions: Vec::new(),
+            cloud_next_presence: Instant::now(),
+            cloud_last_activity: String::new(),
             bomb_mode: bomb::BombMode::Solo,
+            bomb_rules: bomb::BombRules::Classic,
+            bomb_hints_enabled: true,
+            bomb_last_recorded: String::new(),
             bomb_solo_active: false,
             bomb_solo_over: false,
             bomb_solo_lives: 2,
@@ -1609,6 +1650,20 @@ impl App {
             bomb_turn_rev: 0,
             bomb_turn_started: Instant::now(),
             bomb_timeout_sent_rev: 0,
+            duel_quiz_kind: v22::DuelQuizKind::WorldLayer,
+            duel_room: None,
+            duel_join_code: String::new(),
+            duel_feedback: String::new(),
+            duel_joining: false,
+            duel_poll_inflight: false,
+            duel_next_poll: Instant::now(),
+            duel_started_local: Instant::now(),
+            goal_kind_idx: 0,
+            goal_world: String::new(),
+            goal_layer: String::new(),
+            goal_tier: String::new(),
+            goal_target_input: "10".into(),
+            flex_card_drop: None,
             backup_status: String::new(),
             update_tx,
             update_rx,
@@ -2043,6 +2098,14 @@ impl App {
                         .map(|d| d.message_id.clone())
                         .collect();
                     let mut added_drops = 0usize;
+                    let mut new_globals: Vec<String> = Vec::new();
+                    let mut new_wishlist: Vec<String> = Vec::new();
+                    let ore_tiers: HashMap<String, String> = self
+                        .data
+                        .ores
+                        .iter()
+                        .map(|o| (completion_key(&o.world, &o.name), displayed_tier(o).to_owned()))
+                        .collect();
                     for drop in drops {
                         if let Some(bm) = drop.blocks_mined {
                             if bm > self.save.max_blocks_mined {
@@ -2061,6 +2124,16 @@ impl App {
                                 .or_insert_with(|| drop.timestamp.clone());
                         }
                         if !existing_ids.contains(&drop.message_id) {
+                            let tier = ore_tiers
+                                .get(&drop.ore_key)
+                                .map(String::as_str)
+                                .unwrap_or("");
+                            if is_global_drop(tier, drop.variant) {
+                                new_globals.push(format!("{} ({})", drop.ore_name, drop.rarity_text));
+                            }
+                            if self.save.wishlist.contains(&drop.ore_key) {
+                                new_wishlist.push(format!("{} ({})", drop.ore_name, drop.rarity_text));
+                            }
                             self.save.discord_drops.push(drop);
                             added_drops += 1;
                         }
@@ -2084,22 +2157,41 @@ impl App {
                     if added_drops > 0 && self.cloud_logged_in() {
                         self.trigger_share_group_drops(ctx);
                     }
-                    if mode == discord::SyncMode::Incremental
-                        && self.save.discord_notifications
-                        && !new_labels.is_empty()
-                    {
-                        let preview: String = new_labels
-                            .iter()
-                            .take(4)
-                            .cloned()
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        let body = if new_labels.len() > 4 {
-                            format!("{preview} (+{} more)", new_labels.len() - 4)
-                        } else {
-                            preview
-                        };
-                        discord::send_desktop_notification("New block unlocked!", &body);
+                    if mode == discord::SyncMode::Incremental {
+                        if !new_globals.is_empty() {
+                            if self.save.discord_notifications {
+                                discord::send_desktop_notification(
+                                    "🌍 NEW REX GLOBAL!",
+                                    &new_globals.join(", "),
+                                );
+                            }
+                            if self.save.sound_alerts {
+                                discord::play_alert_sound(&self.save.custom_sound_path, true);
+                            }
+                        } else if !new_wishlist.is_empty() {
+                            if self.save.discord_notifications {
+                                discord::send_desktop_notification(
+                                    "★ WISHLIST TARGET FOUND!",
+                                    &new_wishlist.join(", "),
+                                );
+                            }
+                            if self.save.sound_alerts {
+                                discord::play_alert_sound(&self.save.custom_sound_path, false);
+                            }
+                        } else if self.save.discord_notifications && !new_labels.is_empty() {
+                            let preview: String = new_labels
+                                .iter()
+                                .take(4)
+                                .cloned()
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let body = if new_labels.len() > 4 {
+                                format!("{preview} (+{} more)", new_labels.len() - 4)
+                            } else {
+                                preview
+                            };
+                            discord::send_desktop_notification("New block unlocked!", &body);
+                        }
                     }
                     self.discord_status = match (mode, added, added_variants) {
                         (discord::SyncMode::FullHistory, 0, 0) => {
@@ -2612,6 +2704,7 @@ impl eframe::App for App {
             }
         }
         self.ui(ctx);
+        self.flex_card_modal(ctx);
     }
 }
 

@@ -177,6 +177,61 @@ drop policy if exists "bomb_rooms_delete_host" on public.bomb_rooms;
 create policy "bomb_rooms_delete_host" on public.bomb_rooms
     for delete to authenticated using (auth.uid() = host_id);
 
+-- 7. v2.2.0 Profile extensions (Leaderboards, Online Presence & Community Titles)
+alter table public.profiles add column if not exists globals_count integer not null default 0;
+alter table public.profiles add column if not exists rarest_value double precision not null default 0;
+alter table public.profiles add column if not exists blocks_mined bigint not null default 0;
+alter table public.profiles add column if not exists bomb_solo_best integer not null default 0;
+alter table public.profiles add column if not exists bomb_multi_wins integer not null default 0;
+alter table public.profiles add column if not exists activity text not null default '';
+alter table public.profiles add column if not exists last_seen_at timestamptz not null default now();
+alter table public.profiles add column if not exists active_title text not null default '';
+
+-- 8. Drop reactions for Global Track & Group Tracker
+create table if not exists public.drop_reactions (
+    drop_id text not null,
+    user_id uuid not null references public.profiles(id) on delete cascade,
+    emoji text not null,
+    created_at timestamptz not null default now(),
+    primary key (drop_id, user_id, emoji)
+);
+
+alter table public.drop_reactions enable row level security;
+
+drop policy if exists "drop_reactions_select_auth" on public.drop_reactions;
+create policy "drop_reactions_select_auth" on public.drop_reactions
+    for select to authenticated using (true);
+drop policy if exists "drop_reactions_insert_own" on public.drop_reactions;
+create policy "drop_reactions_insert_own" on public.drop_reactions
+    for insert to authenticated with check (auth.uid() = user_id);
+drop policy if exists "drop_reactions_delete_own" on public.drop_reactions;
+create policy "drop_reactions_delete_own" on public.drop_reactions
+    for delete to authenticated using (auth.uid() = user_id);
+
+-- 9. 1v1 Online Quiz Race Duel rooms
+create table if not exists public.duel_rooms (
+    code text primary key,
+    host_id uuid not null references public.profiles(id) on delete cascade,
+    status text not null default 'lobby' check (status in ('lobby', 'playing', 'finished')),
+    state_json jsonb not null default '{}'::jsonb,
+    updated_at timestamptz not null default now()
+);
+
+alter table public.duel_rooms enable row level security;
+
+drop policy if exists "duel_rooms_select_auth" on public.duel_rooms;
+create policy "duel_rooms_select_auth" on public.duel_rooms
+    for select to authenticated using (true);
+drop policy if exists "duel_rooms_insert_auth" on public.duel_rooms;
+create policy "duel_rooms_insert_auth" on public.duel_rooms
+    for insert to authenticated with check (auth.uid() = host_id);
+drop policy if exists "duel_rooms_update_auth" on public.duel_rooms;
+create policy "duel_rooms_update_auth" on public.duel_rooms
+    for update to authenticated using (true) with check (true);
+drop policy if exists "duel_rooms_delete_host" on public.duel_rooms;
+create policy "duel_rooms_delete_host" on public.duel_rooms
+    for delete to authenticated using (auth.uid() = host_id);
+
 -- Grant table permissions to the authenticated role (RLS policies enforce per-row access)
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on table public.profiles to authenticated;
@@ -185,6 +240,8 @@ grant select, insert, update, delete on table public.friendships to authenticate
 grant select, insert, update, delete on table public.messages to authenticated;
 grant select, insert, update, delete on table public.group_drops to authenticated;
 grant select, insert, update, delete on table public.bomb_rooms to authenticated;
+grant select, insert, update, delete on table public.drop_reactions to authenticated;
+grant select, insert, update, delete on table public.duel_rooms to authenticated;
 
 -- Force Supabase PostgREST API to reload schema cache immediately
 notify pgrst, 'reload schema';

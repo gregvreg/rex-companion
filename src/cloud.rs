@@ -34,6 +34,14 @@ pub struct CloudProfile {
     pub total_count: usize,
     pub rarest_drop: String,
     pub updated_at: String,
+    pub globals_count: usize,
+    pub rarest_value: f64,
+    pub blocks_mined: u64,
+    pub bomb_solo_best: u32,
+    pub bomb_multi_wins: u32,
+    pub activity: String,
+    pub last_seen_at: String,
+    pub active_title: String,
 }
 
 #[derive(Clone, Debug)]
@@ -76,6 +84,14 @@ pub struct GroupDrop {
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(default)]
+pub struct DropReaction {
+    pub drop_id: String,
+    pub user_id: String,
+    pub emoji: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct BombPlayer {
     pub user_id: String,
     pub username: String,
@@ -87,6 +103,7 @@ pub struct BombPlayer {
 #[serde(default)]
 pub struct BombRoomState {
     pub rev: u64,
+    pub mode: String, // "classic" | "hardcore" | "tier"
     pub players: Vec<BombPlayer>,
     pub turn_idx: usize,
     pub current_world: String,
@@ -108,6 +125,49 @@ pub struct BombRoom {
     pub state_json: BombRoomState,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DuelPlayer {
+    pub user_id: String,
+    pub username: String,
+    pub score: u32,
+    pub progress: usize,
+    pub finished: bool,
+    pub finish_ms: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DuelQuestion {
+    pub ore_name: String,
+    pub prompt: String,
+    pub choices: Vec<String>,
+    pub correct_idx: usize,
+    pub target_rarity: f64,
+    pub zoom_uv: [f32; 2],
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DuelRoomState {
+    pub rev: u64,
+    pub quiz_kind: String, // "world_layer" | "zoomed" | "guesser"
+    pub players: Vec<DuelPlayer>,
+    pub questions: Vec<DuelQuestion>,
+    pub started_at_ms: u64,
+    pub last_event: String,
+    pub winner: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DuelRoom {
+    pub code: String,
+    pub host_id: String,
+    pub status: String,
+    pub state_json: DuelRoomState,
+}
+
 #[derive(Debug)]
 pub enum CloudEvent {
     SignedIn(AuthSession),
@@ -120,11 +180,16 @@ pub enum CloudEvent {
     SaveDownloaded(Value),
     NoCloudSave,
     FriendsLoaded(Vec<FriendEntry>),
+    LeaderboardLoaded(Vec<CloudProfile>),
     MessagesLoaded(Vec<ChatMessage>),
     GroupDropsLoaded(Vec<GroupDrop>),
+    ReactionsLoaded(Vec<DropReaction>),
     BombRoomJoined(BombRoom),
     BombRoomPolled(Option<BombRoom>),
     BombRoomError(String),
+    DuelRoomJoined(DuelRoom),
+    DuelRoomPolled(Option<DuelRoom>),
+    DuelRoomError(String),
 }
 
 #[derive(Deserialize)]
@@ -501,7 +566,7 @@ pub fn spawn_upload_save(
             Some(&save_row),
             &tx,
         );
-        let prof_row = json!({
+        let prof_row_full = json!({
             "id": session.user_id,
             "username": profile_payload.username,
             "display_name": profile_payload.display_name,
@@ -509,15 +574,44 @@ pub fn spawn_upload_save(
             "completed_count": profile_payload.completed_count,
             "total_count": profile_payload.total_count,
             "rarest_drop": profile_payload.rarest_drop,
+            "globals_count": profile_payload.globals_count,
+            "rarest_value": profile_payload.rarest_value,
+            "blocks_mined": profile_payload.blocks_mined,
+            "bomb_solo_best": profile_payload.bomb_solo_best,
+            "bomb_multi_wins": profile_payload.bomb_multi_wins,
+            "activity": profile_payload.activity,
+            "active_title": profile_payload.active_title,
         });
-        let res_prof = authed_json(
+        let res_prof = match authed_json(
             "POST",
             "/rest/v1/profiles",
             &mut session,
             Some("resolution=merge-duplicates"),
-            Some(&prof_row),
+            Some(&prof_row_full),
             &tx,
-        );
+        ) {
+            Ok(v) => Ok(v),
+            Err(_) => {
+                // Fallback if v2.2.0 profile columns have not been migrated yet
+                let prof_row_base = json!({
+                    "id": session.user_id,
+                    "username": profile_payload.username,
+                    "display_name": profile_payload.display_name,
+                    "completed_keys": profile_payload.completed_keys,
+                    "completed_count": profile_payload.completed_count,
+                    "total_count": profile_payload.total_count,
+                    "rarest_drop": profile_payload.rarest_drop,
+                });
+                authed_json(
+                    "POST",
+                    "/rest/v1/profiles",
+                    &mut session,
+                    Some("resolution=merge-duplicates"),
+                    Some(&prof_row_base),
+                    &tx,
+                )
+            }
+        };
         match (res_save, res_prof) {
             (Ok(_), Ok(_)) => {
                 let _ = tx.send(CloudEvent::Status(
@@ -627,9 +721,7 @@ pub fn spawn_fetch_friends(
             .into_iter()
             .collect();
         let in_list = other_ids.join(",");
-        let pq = format!(
-            "/rest/v1/profiles?id=in.({in_list})&select=id,username,display_name,completed_keys,completed_count,total_count,rarest_drop,updated_at"
-        );
+        let pq = format!("/rest/v1/profiles?id=in.({in_list})&select=*");
         let profiles: Vec<CloudProfile> =
             match authed_json("GET", &pq, &mut session, None, None, &tx) {
                 Ok(val) => serde_json::from_value(val).unwrap_or_default(),
@@ -1189,6 +1281,329 @@ pub fn spawn_leave_bomb_room(
         }
         room.state_json.rev = room.state_json.rev.saturating_add(1);
         room.state_json.last_event = format!("@{uname} left the room.");
+        let patch = json!({
+            "host_id": room.host_id,
+            "status": room.status,
+            "state_json": room.state_json,
+        });
+        let _ = authed_json("PATCH", &pq, &mut session, None, Some(&patch), &tx);
+        ctx.request_repaint();
+    });
+}
+
+pub fn spawn_fetch_leaderboard(
+    mut session: AuthSession,
+    tx: Sender<CloudEvent>,
+    ctx: eframe::egui::Context,
+) {
+    thread::spawn(move || {
+        match authed_json(
+            "GET",
+            "/rest/v1/profiles?select=*&limit=200",
+            &mut session,
+            None,
+            None,
+            &tx,
+        ) {
+            Ok(val) => {
+                let profiles: Vec<CloudProfile> = serde_json::from_value(val).unwrap_or_default();
+                let _ = tx.send(CloudEvent::LeaderboardLoaded(profiles));
+            }
+            Err(e) => {
+                let _ = tx.send(CloudEvent::Error(format!("Leaderboard failed: {e}")));
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
+pub fn spawn_heartbeat_presence(
+    mut session: AuthSession,
+    activity: String,
+    active_title: String,
+    tx: Sender<CloudEvent>,
+) {
+    thread::spawn(move || {
+        let q = format!("/rest/v1/profiles?id=eq.{}", url_encode(&session.user_id));
+        let now_iso = {
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let days = (secs / 86_400) as i64;
+            let rem = secs % 86_400;
+            let (y, m, d) = crate::civil_from_days(days);
+            let hh = rem / 3600;
+            let mm = (rem % 3600) / 60;
+            let ss = rem % 60;
+            format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
+        };
+        let patch = json!({
+            "activity": activity,
+            "active_title": active_title,
+            "last_seen_at": now_iso,
+        });
+        let _ = authed_json("PATCH", &q, &mut session, None, Some(&patch), &tx);
+    });
+}
+
+pub fn spawn_fetch_reactions(
+    mut session: AuthSession,
+    tx: Sender<CloudEvent>,
+    ctx: eframe::egui::Context,
+) {
+    thread::spawn(move || {
+        if let Ok(val) = authed_json(
+            "GET",
+            "/rest/v1/drop_reactions?select=drop_id,user_id,emoji&limit=1000",
+            &mut session,
+            None,
+            None,
+            &tx,
+        ) {
+            let list: Vec<DropReaction> = serde_json::from_value(val).unwrap_or_default();
+            let _ = tx.send(CloudEvent::ReactionsLoaded(list));
+            ctx.request_repaint();
+        }
+    });
+}
+
+pub fn spawn_toggle_reaction(
+    mut session: AuthSession,
+    drop_id: String,
+    emoji: String,
+    remove: bool,
+    tx: Sender<CloudEvent>,
+    ctx: eframe::egui::Context,
+) {
+    thread::spawn(move || {
+        if remove {
+            let q = format!(
+                "/rest/v1/drop_reactions?drop_id=eq.{}&user_id=eq.{}&emoji=eq.{}",
+                url_encode(&drop_id),
+                url_encode(&session.user_id),
+                url_encode(&emoji)
+            );
+            let _ = authed_json("DELETE", &q, &mut session, None, None, &tx);
+        } else {
+            let body = json!({
+                "drop_id": drop_id,
+                "user_id": session.user_id,
+                "emoji": emoji,
+            });
+            let _ = authed_json(
+                "POST",
+                "/rest/v1/drop_reactions",
+                &mut session,
+                Some("resolution=ignore-duplicates"),
+                Some(&body),
+                &tx,
+            );
+        }
+        spawn_fetch_reactions(session, tx, ctx);
+    });
+}
+
+pub fn spawn_create_duel_room(
+    mut session: AuthSession,
+    room: DuelRoom,
+    tx: Sender<CloudEvent>,
+    ctx: eframe::egui::Context,
+) {
+    thread::spawn(move || {
+        ensure_own_profile(&mut session, &tx);
+        let payload = json!({
+            "code": room.code,
+            "host_id": session.user_id,
+            "status": room.status,
+            "state_json": room.state_json,
+        });
+        match authed_json(
+            "POST",
+            "/rest/v1/duel_rooms",
+            &mut session,
+            Some("resolution=merge-duplicates"),
+            Some(&payload),
+            &tx,
+        ) {
+            Ok(_) => {
+                let _ = tx.send(CloudEvent::DuelRoomJoined(room));
+            }
+            Err(e) => {
+                let _ = tx.send(CloudEvent::DuelRoomError(format!("Create duel failed: {e}")));
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
+pub fn spawn_join_duel_room(
+    mut session: AuthSession,
+    code: String,
+    tx: Sender<CloudEvent>,
+    ctx: eframe::egui::Context,
+) {
+    thread::spawn(move || {
+        ensure_own_profile(&mut session, &tx);
+        let clean = code.trim().to_uppercase();
+        let q = format!(
+            "/rest/v1/duel_rooms?code=eq.{}&select=code,host_id,status,state_json",
+            url_encode(&clean)
+        );
+        match authed_json("GET", &q, &mut session, None, None, &tx) {
+            Ok(val) => {
+                let Some(mut room) = val
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .cloned()
+                    .and_then(|v| serde_json::from_value::<DuelRoom>(v).ok())
+                else {
+                    let _ = tx.send(CloudEvent::DuelRoomError(format!("Duel {clean} not found.")));
+                    ctx.request_repaint();
+                    return;
+                };
+                if !room
+                    .state_json
+                    .players
+                    .iter()
+                    .any(|p| p.user_id == session.user_id)
+                {
+                    if room.status != "lobby" {
+                        let _ = tx.send(CloudEvent::DuelRoomError(
+                            "That duel is already in progress.".into(),
+                        ));
+                        ctx.request_repaint();
+                        return;
+                    }
+                    if room.state_json.players.len() >= 2 {
+                        let _ = tx.send(CloudEvent::DuelRoomError("That 1v1 duel is full.".into()));
+                        ctx.request_repaint();
+                        return;
+                    }
+                    let uname = if session.username.is_empty() {
+                        "Explorer".to_owned()
+                    } else {
+                        session.username.clone()
+                    };
+                    room.state_json.players.push(DuelPlayer {
+                        user_id: session.user_id.clone(),
+                        username: uname.clone(),
+                        score: 0,
+                        progress: 0,
+                        finished: false,
+                        finish_ms: 0,
+                    });
+                    room.state_json.rev = room.state_json.rev.saturating_add(1);
+                    room.state_json.last_event = format!("@{uname} joined the duel!");
+                    let pq = format!("/rest/v1/duel_rooms?code=eq.{}", url_encode(&clean));
+                    let patch = json!({ "state_json": room.state_json });
+                    let _ = authed_json("PATCH", &pq, &mut session, None, Some(&patch), &tx);
+                }
+                let _ = tx.send(CloudEvent::DuelRoomJoined(room));
+            }
+            Err(e) => {
+                let _ = tx.send(CloudEvent::DuelRoomError(format!("Join duel failed: {e}")));
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
+pub fn spawn_fetch_duel_room(
+    mut session: AuthSession,
+    code: String,
+    tx: Sender<CloudEvent>,
+    ctx: eframe::egui::Context,
+) {
+    thread::spawn(move || {
+        let q = format!(
+            "/rest/v1/duel_rooms?code=eq.{}&select=code,host_id,status,state_json",
+            url_encode(&code)
+        );
+        match authed_json("GET", &q, &mut session, None, None, &tx) {
+            Ok(val) => {
+                let room = val
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .cloned()
+                    .and_then(|v| serde_json::from_value::<DuelRoom>(v).ok());
+                let _ = tx.send(CloudEvent::DuelRoomPolled(room));
+            }
+            Err(_) => {
+                let _ = tx.send(CloudEvent::DuelRoomError(String::new()));
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
+pub fn spawn_update_duel_room(
+    mut session: AuthSession,
+    room: DuelRoom,
+    tx: Sender<CloudEvent>,
+    ctx: eframe::egui::Context,
+) {
+    thread::spawn(move || {
+        let pq = format!("/rest/v1/duel_rooms?code=eq.{}", url_encode(&room.code));
+        let patch = json!({
+            "host_id": room.host_id,
+            "status": room.status,
+            "state_json": room.state_json,
+        });
+        match authed_json("PATCH", &pq, &mut session, None, Some(&patch), &tx) {
+            Ok(_) => {
+                let _ = tx.send(CloudEvent::DuelRoomPolled(Some(room)));
+            }
+            Err(e) => {
+                let _ = tx.send(CloudEvent::DuelRoomError(format!("Duel sync failed: {e}")));
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
+pub fn spawn_leave_duel_room(
+    mut session: AuthSession,
+    code: String,
+    tx: Sender<CloudEvent>,
+    ctx: eframe::egui::Context,
+) {
+    thread::spawn(move || {
+        let clean = code.trim().to_uppercase();
+        let q = format!(
+            "/rest/v1/duel_rooms?code=eq.{}&select=code,host_id,status,state_json",
+            url_encode(&clean)
+        );
+        let Ok(val) = authed_json("GET", &q, &mut session, None, None, &tx) else {
+            return;
+        };
+        let Some(mut room) = val
+            .as_array()
+            .and_then(|a| a.first())
+            .cloned()
+            .and_then(|v| serde_json::from_value::<DuelRoom>(v).ok())
+        else {
+            return;
+        };
+        let uname = if session.username.is_empty() {
+            "Explorer".to_owned()
+        } else {
+            session.username.clone()
+        };
+        room.state_json
+            .players
+            .retain(|p| p.user_id != session.user_id);
+        let pq = format!("/rest/v1/duel_rooms?code=eq.{}", url_encode(&clean));
+        if room.state_json.players.is_empty() {
+            let _ = authed_json("DELETE", &pq, &mut session, None, None, &tx);
+            ctx.request_repaint();
+            return;
+        }
+        if room.host_id == session.user_id {
+            room.host_id = room.state_json.players[0].user_id.clone();
+        }
+        room.state_json.rev = room.state_json.rev.saturating_add(1);
+        room.state_json.last_event = format!("@{uname} left the duel.");
         let patch = json!({
             "host_id": room.host_id,
             "status": room.status,

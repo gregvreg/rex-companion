@@ -16,6 +16,49 @@ pub(super) enum BombMode {
     Multiplayer,
 }
 
+#[derive(PartialEq, Clone, Copy)]
+pub(super) enum BombRules {
+    Classic,
+    Hardcore,
+    TierBomb,
+}
+
+impl BombRules {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::Hardcore => "hardcore",
+            Self::TierBomb => "tier",
+        }
+    }
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "hardcore" => Self::Hardcore,
+            "tier" => Self::TierBomb,
+            _ => Self::Classic,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Classic => "Classic",
+            Self::Hardcore => "🔥 Hardcore",
+            Self::TierBomb => "💎 Tier Bomb",
+        }
+    }
+    pub fn initial_lives(self) -> u8 {
+        match self {
+            Self::Hardcore => 1,
+            _ => 2,
+        }
+    }
+    pub fn initial_secs(self) -> u64 {
+        match self {
+            Self::Hardcore => 8,
+            _ => 12,
+        }
+    }
+}
+
 fn now_epoch_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -31,22 +74,46 @@ fn random_room_code() -> String {
         .collect()
 }
 
-/// Picks a (world, layer) that still has unused blocks available.
-fn pick_bomb_layer(data: &GameData, used: &[String]) -> (String, String) {
+fn is_hardcore_ore(ore: &Ore) -> bool {
+    tier_rank(displayed_tier(ore)) >= tier_rank("Rare")
+}
+
+/// Picks a (world, target) — either (world, layer) or (world, tier) for TierBomb.
+fn pick_bomb_target(data: &GameData, used: &[String], rules: BombRules) -> (String, String) {
     let used_set: HashSet<String> = used.iter().map(|s| s.to_lowercase()).collect();
     let mut candidates: Vec<(String, String)> = Vec::new();
-    for (w, l) in layers(data, "All") {
-        let remaining = data
-            .ores
-            .iter()
-            .filter(|o| {
-                o.world == w
-                    && (o.layer == l || badge_layer(o) == l)
-                    && !used_set.contains(&o.name.to_lowercase())
-            })
-            .count();
-        if remaining >= 3 {
-            candidates.push((w, l));
+    if rules == BombRules::TierBomb {
+        for w in worlds(data) {
+            for tr in tier_names(data) {
+                let remaining = data
+                    .ores
+                    .iter()
+                    .filter(|o| {
+                        o.world == w
+                            && displayed_tier(o).eq_ignore_ascii_case(&tr)
+                            && !used_set.contains(&o.name.to_lowercase())
+                    })
+                    .count();
+                if remaining >= 3 {
+                    candidates.push((w.clone(), tr));
+                }
+            }
+        }
+    } else {
+        for (w, l) in layers(data, "All") {
+            let remaining = data
+                .ores
+                .iter()
+                .filter(|o| {
+                    o.world == w
+                        && (o.layer == l || badge_layer(o) == l)
+                        && (rules != BombRules::Hardcore || is_hardcore_ore(o))
+                        && !used_set.contains(&o.name.to_lowercase())
+                })
+                .count();
+            if remaining >= 2 {
+                candidates.push((w, l));
+            }
         }
     }
     if candidates.is_empty() {
@@ -61,12 +128,13 @@ fn pick_bomb_layer(data: &GameData, used: &[String]) -> (String, String) {
     candidates[rng.gen_range(0..candidates.len())].clone()
 }
 
-fn check_ore_for_layer<'a>(
+fn check_ore_for_rules<'a>(
     data: &'a GameData,
     world: &str,
-    layer: &str,
+    target: &str,
     guess: &str,
     used: &[String],
+    rules: BombRules,
 ) -> Result<&'a Ore, &'static str> {
     let g = guess.trim().to_lowercase();
     if g.is_empty() {
@@ -75,21 +143,76 @@ fn check_ore_for_layer<'a>(
     if used.iter().any(|u| u.eq_ignore_ascii_case(&g)) {
         return Err("Already used in this match!");
     }
+    if rules == BombRules::TierBomb {
+        if let Some(ore) = data.ores.iter().find(|o| {
+            o.world == world
+                && displayed_tier(o).eq_ignore_ascii_case(target)
+                && o.name.to_lowercase() == g
+        }) {
+            return Ok(ore);
+        }
+        if let Some(ore) = data.ores.iter().find(|o| {
+            displayed_tier(o).eq_ignore_ascii_case(target) && o.name.to_lowercase() == g
+        }) {
+            return Ok(ore);
+        }
+        return Err("Not a valid block of this Rarity Tier!");
+    }
     if let Some(ore) = data.ores.iter().find(|o| {
         o.world == world
-            && (o.layer == layer || badge_layer(o) == layer)
+            && (o.layer == target || badge_layer(o) == target)
             && o.name.to_lowercase() == g
     }) {
+        if rules == BombRules::Hardcore && !is_hardcore_ore(ore) {
+            return Err("Hardcore requires Rare+ blocks only!");
+        }
         return Ok(ore);
     }
-    // Also allow matching the same layer name in any world if ambiguous
     if let Some(ore) = data.ores.iter().find(|o| {
-        (o.layer.eq_ignore_ascii_case(layer) || badge_layer(o).eq_ignore_ascii_case(layer))
+        (o.layer.eq_ignore_ascii_case(target) || badge_layer(o).eq_ignore_ascii_case(target))
             && o.name.to_lowercase() == g
     }) {
+        if rules == BombRules::Hardcore && !is_hardcore_ore(ore) {
+            return Err("Hardcore requires Rare+ blocks only!");
+        }
         return Ok(ore);
     }
     Err("Not a valid block in this layer!")
+}
+
+fn hint_suggestions(
+    data: &GameData,
+    world: &str,
+    target: &str,
+    query: &str,
+    used: &[String],
+    rules: BombRules,
+) -> Vec<String> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let used_set: HashSet<String> = used.iter().map(|s| s.to_lowercase()).collect();
+    let mut out = Vec::new();
+    for o in &data.ores {
+        if used_set.contains(&o.name.to_lowercase()) || out.contains(&o.name) {
+            continue;
+        }
+        let matches_target = if rules == BombRules::TierBomb {
+            o.world == world && displayed_tier(o).eq_ignore_ascii_case(target)
+        } else {
+            o.world == world
+                && (o.layer == target || badge_layer(o) == target)
+                && (rules != BombRules::Hardcore || is_hardcore_ore(o))
+        };
+        if matches_target && o.name.to_lowercase().contains(&q) {
+            out.push(o.name.clone());
+            if out.len() >= 4 {
+                break;
+            }
+        }
+    }
+    out
 }
 
 fn next_alive_index(players: &[BombPlayer], after: usize) -> usize {
@@ -105,7 +228,14 @@ fn next_alive_index(players: &[BombPlayer], after: usize) -> usize {
     0
 }
 
-fn paint_bomb_timer(ui: &mut Ui, remaining_secs: f32, total_secs: f32, world: &str, layer: &str) {
+fn paint_bomb_timer(
+    ui: &mut Ui,
+    remaining_secs: f32,
+    total_secs: f32,
+    world: &str,
+    layer: &str,
+    rules: BombRules,
+) {
     let frac = (remaining_secs / total_secs.max(1.0)).clamp(0.0, 1.0);
     let danger = remaining_secs <= 3.5;
     let ring_col = if danger {
@@ -173,11 +303,12 @@ fn paint_bomb_timer(ui: &mut Ui, remaining_secs: f32, total_secs: f32, world: &s
                 .strong()
                 .color(t::text()),
         );
-        ui.label(
-            RichText::new("Name any unused block from this layer!")
-                .size(12.0)
-                .color(t::muted()),
-        );
+        let sub = match rules {
+            BombRules::Hardcore => "🔥 HARDCORE: Name any unused Rare+ block from this layer!",
+            BombRules::TierBomb => "💎 TIER BOMB: Name any unused block of this Rarity Tier!",
+            BombRules::Classic => "Name any unused block from this layer!",
+        };
+        ui.label(RichText::new(sub).size(12.0).color(t::muted()));
     });
 }
 
@@ -191,16 +322,18 @@ fn hearts_str(lives: u8) -> String {
 
 impl App {
     pub(super) fn start_solo_bomb(&mut self) {
-        let (w, l) = pick_bomb_layer(&self.data, &[]);
+        let rules = self.bomb_rules;
+        let (w, l) = pick_bomb_target(&self.data, &[], rules);
+        let init_secs = rules.initial_secs() as f32;
         self.bomb_solo_active = true;
         self.bomb_solo_over = false;
-        self.bomb_solo_lives = 2;
+        self.bomb_solo_lives = rules.initial_lives();
         self.bomb_solo_score = 0;
         self.bomb_solo_world = w;
         self.bomb_solo_layer = l;
         self.bomb_solo_used.clear();
-        self.bomb_solo_turn_secs = 12.0;
-        self.bomb_solo_deadline = Instant::now() + Duration::from_secs(12);
+        self.bomb_solo_turn_secs = init_secs;
+        self.bomb_solo_deadline = Instant::now() + Duration::from_secs_f32(init_secs);
         self.bomb_input.clear();
         self.bomb_feedback.clear();
         self.bomb_focus_input = true;
@@ -247,9 +380,21 @@ impl App {
                     (BombMode::Multiplayer, "Online Multiplayer"),
                 ],
             );
+            ui.add_space(8.0);
+            t::segmented(
+                ui,
+                &mut self.bomb_rules,
+                &[
+                    (BombRules::Classic, "Classic"),
+                    (BombRules::Hardcore, "🔥 Hardcore"),
+                    (BombRules::TierBomb, "💎 Tier Bomb"),
+                ],
+            );
+            ui.add_space(6.0);
+            t::toggle_chip(ui, &mut self.bomb_hints_enabled, "💡 Hints");
             let best = self.save.records.get("layer_bomb_solo").copied().unwrap_or(0);
             if self.bomb_mode == BombMode::Solo && best > 0 {
-                ui.add_space(10.0);
+                ui.add_space(8.0);
                 ui.label(RichText::new(format!("Solo Best: {best}")).color(t::gold()));
             }
         });
@@ -310,13 +455,13 @@ impl App {
                         self.persist();
                     }
                 } else {
-                    let (w, l) = pick_bomb_layer(&self.data, &self.bomb_solo_used);
+                    let (w, l) = pick_bomb_target(&self.data, &self.bomb_solo_used, self.bomb_rules);
                     self.bomb_solo_world = w;
                     self.bomb_solo_layer = l;
                     self.bomb_solo_deadline =
                         Instant::now() + Duration::from_secs_f32(self.bomb_solo_turn_secs);
                     self.bomb_input.clear();
-                    self.bomb_feedback = "💥 BOOM! You lost 1 life! New layer!".into();
+                    self.bomb_feedback = "💥 BOOM! You lost 1 life! New target!".into();
                     self.bomb_focus_input = true;
                 }
             } else if ctx.input(|i| i.focused) {
@@ -360,6 +505,7 @@ impl App {
                         self.bomb_solo_turn_secs,
                         &self.bomb_solo_world,
                         &self.bomb_solo_layer,
+                        self.bomb_rules,
                     );
                     ui.add_space(14.0);
 
@@ -377,6 +523,7 @@ impl App {
                             }
                         });
                     } else {
+                        let mut submitted_guess: Option<String> = None;
                         ui.horizontal(|ui| {
                             let w = (ui.available_width() - 90.0).max(140.0);
                             let resp = ui.add(
@@ -391,36 +538,71 @@ impl App {
                             let enter =
                                 resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                             if t::primary_button(ui, "Submit").clicked() || enter {
-                                match check_ore_for_layer(
-                                    &self.data,
-                                    &self.bomb_solo_world,
-                                    &self.bomb_solo_layer,
-                                    &self.bomb_input,
-                                    &self.bomb_solo_used,
-                                ) {
-                                    Ok(ore) => {
-                                        let name = ore.name.clone();
-                                        self.bomb_solo_used.push(name.clone());
-                                        self.bomb_solo_score += 1;
-                                        self.bomb_solo_turn_secs =
-                                            (12.0 - (self.bomb_solo_score as f32 * 0.25)).max(7.0);
-                                        let (nw, nl) =
-                                            pick_bomb_layer(&self.data, &self.bomb_solo_used);
-                                        self.bomb_solo_world = nw;
-                                        self.bomb_solo_layer = nl;
-                                        self.bomb_solo_deadline = Instant::now()
-                                            + Duration::from_secs_f32(self.bomb_solo_turn_secs);
-                                        self.bomb_feedback = format!("✔ {name} accepted!");
-                                        self.bomb_input.clear();
-                                        self.bomb_focus_input = true;
-                                    }
-                                    Err(msg) => {
-                                        self.bomb_feedback = format!("✕ {msg}");
-                                        self.bomb_focus_input = true;
-                                    }
-                                }
+                                submitted_guess = Some(self.bomb_input.clone());
                             }
                         });
+                        if self.bomb_hints_enabled {
+                            let hints = hint_suggestions(
+                                &self.data,
+                                &self.bomb_solo_world,
+                                &self.bomb_solo_layer,
+                                &self.bomb_input,
+                                &self.bomb_solo_used,
+                                self.bomb_rules,
+                            );
+                            if !hints.is_empty() {
+                                ui.add_space(4.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(RichText::new("💡").size(11.5).color(t::gold()));
+                                    for h in hints {
+                                        if ui.small_button(&h).clicked() {
+                                            submitted_guess = Some(h);
+                                        }
+                                    }
+                                });
+                            }
+                        }
+                        if let Some(guess) = submitted_guess {
+                            match check_ore_for_rules(
+                                &self.data,
+                                &self.bomb_solo_world,
+                                &self.bomb_solo_layer,
+                                &guess,
+                                &self.bomb_solo_used,
+                                self.bomb_rules,
+                            ) {
+                                Ok(ore) => {
+                                    let name = ore.name.clone();
+                                    self.bomb_solo_used.push(name.clone());
+                                    self.bomb_solo_score += 1;
+                                    let min_s = if self.bomb_rules == BombRules::Hardcore {
+                                        5.0
+                                    } else {
+                                        7.0
+                                    };
+                                    self.bomb_solo_turn_secs = (self.bomb_rules.initial_secs()
+                                        as f32
+                                        - (self.bomb_solo_score as f32 * 0.25))
+                                        .max(min_s);
+                                    let (nw, nl) = pick_bomb_target(
+                                        &self.data,
+                                        &self.bomb_solo_used,
+                                        self.bomb_rules,
+                                    );
+                                    self.bomb_solo_world = nw;
+                                    self.bomb_solo_layer = nl;
+                                    self.bomb_solo_deadline = Instant::now()
+                                        + Duration::from_secs_f32(self.bomb_solo_turn_secs);
+                                    self.bomb_feedback = format!("✔ {name} accepted!");
+                                    self.bomb_input.clear();
+                                    self.bomb_focus_input = true;
+                                }
+                                Err(msg) => {
+                                    self.bomb_feedback = format!("✕ {msg}");
+                                    self.bomb_focus_input = true;
+                                }
+                            }
+                        }
                         if !self.bomb_feedback.is_empty() {
                             ui.add_space(6.0);
                             let c = if self.bomb_feedback.starts_with('✔') {
@@ -530,10 +712,11 @@ impl App {
                                 status: "lobby".into(),
                                 state_json: BombRoomState {
                                     rev: 1,
+                                    mode: self.bomb_rules.as_str().into(),
                                     players: vec![BombPlayer {
                                         user_id: self.save.cloud_user_id.clone(),
                                         username: uname.clone(),
-                                        lives: 2,
+                                        lives: self.bomb_rules.initial_lives(),
                                         score: 0,
                                     }],
                                     turn_idx: 0,
@@ -541,9 +724,12 @@ impl App {
                                     current_layer: String::new(),
                                     used_ores: Vec::new(),
                                     turn_deadline_ms: 0,
-                                    turn_secs: 12,
+                                    turn_secs: self.bomb_rules.initial_secs(),
                                     round: 0,
-                                    last_event: format!("@{uname} created room {code}"),
+                                    last_event: format!(
+                                        "@{uname} created {} room {code}",
+                                        self.bomb_rules.label()
+                                    ),
                                     winner: String::new(),
                                 },
                             };
@@ -590,6 +776,38 @@ impl App {
                     ui.label(RichText::new(&self.bomb_feedback).size(12.0).color(c));
                 }
             });
+            if !self.save.bomb_history.is_empty() {
+                ui.add_space(10.0);
+                t::card().inner_margin(Margin::same(14)).show(ui, |ui| {
+                    ui.set_width((max_w - 30.0).max(240.0));
+                    t::section(
+                        ui,
+                        &format!(
+                            "📜 Recent Multiplayer Matches ({} wins)",
+                            self.save.bomb_multi_wins
+                        ),
+                    );
+                    for m in self.save.bomb_history.iter().take(6) {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(if m.won { "🏆 WIN" } else { "💀 LOSS" })
+                                    .size(11.5)
+                                    .strong()
+                                    .color(if m.won { t::gold() } else { t::muted() }),
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} · {}p · Winner: @{} · My score: {}",
+                                    m.mode, m.players_count, m.winner, m.my_score
+                                ))
+                                .size(12.0)
+                                .color(t::text()),
+                            );
+                            ui.label(RichText::new(&m.date).size(11.0).color(t::faint()));
+                        });
+                    }
+                });
+            }
             return;
         };
 
@@ -745,22 +963,26 @@ impl App {
                         }
                         if is_host {
                             if t::primary_button(ui, "▶  Start Match").clicked() {
-                                let (w, l) = pick_bomb_layer(&self.data, &[]);
+                                let rules = self.bomb_rules;
+                                let (w, l) = pick_bomb_target(&self.data, &[], rules);
                                 for p in &mut room.state_json.players {
-                                    p.lives = 2;
+                                    p.lives = rules.initial_lives();
                                     p.score = 0;
                                 }
                                 room.status = "playing".into();
+                                room.state_json.mode = rules.as_str().into();
                                 room.state_json.rev = room.state_json.rev.saturating_add(1);
                                 room.state_json.turn_idx = 0;
                                 room.state_json.current_world = w;
                                 room.state_json.current_layer = l;
                                 room.state_json.used_ores.clear();
-                                room.state_json.turn_secs = 12;
-                                room.state_json.turn_deadline_ms = now_epoch_ms() + 12_000;
+                                room.state_json.turn_secs = rules.initial_secs();
+                                room.state_json.turn_deadline_ms =
+                                    now_epoch_ms() + rules.initial_secs() * 1000;
                                 room.state_json.round = 1;
                                 room.state_json.winner.clear();
-                                room.state_json.last_event = "Match started! Good luck!".into();
+                                room.state_json.last_event =
+                                    format!("{} match started! Good luck!", rules.label());
                                 self.bomb_turn_rev = room.state_json.rev;
                                 self.bomb_turn_started = Instant::now();
                                 self.bomb_timeout_sent_rev = 0;
@@ -781,6 +1003,7 @@ impl App {
                             );
                         }
                     } else if room.status == "playing" {
+                        let room_rules = BombRules::from_str(&room.state_json.mode);
                         // Clock-skew-free countdown anchored to local Instant when rev changed
                         let total_secs = room.state_json.turn_secs.max(1) as f32;
                         let elapsed_secs = self.bomb_turn_started.elapsed().as_secs_f32();
@@ -801,6 +1024,7 @@ impl App {
                             total_secs,
                             &room.state_json.current_world,
                             &room.state_json.current_layer,
+                            room_rules,
                         );
                         ui.add_space(12.0);
 
@@ -834,8 +1058,11 @@ impl App {
                                 room.status = "finished".into();
                                 room.state_json.winner = "Nobody".into();
                             } else {
-                                let (nw, nl) =
-                                    pick_bomb_layer(&self.data, &room.state_json.used_ores);
+                                let (nw, nl) = pick_bomb_target(
+                                    &self.data,
+                                    &room.state_json.used_ores,
+                                    room_rules,
+                                );
                                 room.state_json.turn_idx =
                                     next_alive_index(&room.state_json.players, idx);
                                 room.state_json.current_world = nw;
@@ -865,6 +1092,7 @@ impl App {
                                     .color(t::accent()),
                             );
                             ui.add_space(4.0);
+                            let mut submitted_guess: Option<String> = None;
                             ui.horizontal(|ui| {
                                 let w = (ui.available_width() - 90.0).max(140.0);
                                 let resp = ui.add(
@@ -879,56 +1107,88 @@ impl App {
                                 let enter = resp.lost_focus()
                                     && ui.input(|i| i.key_pressed(egui::Key::Enter));
                                 if t::primary_button(ui, "Submit").clicked() || enter {
-                                    match check_ore_for_layer(
-                                        &self.data,
-                                        &room.state_json.current_world,
-                                        &room.state_json.current_layer,
-                                        &self.bomb_input,
-                                        &room.state_json.used_ores,
-                                    ) {
-                                        Ok(ore) => {
-                                            let name = ore.name.clone();
-                                            let idx = room.state_json.turn_idx;
-                                            let uname = room.state_json.players[idx].username.clone();
-                                            room.state_json.players[idx].score += 1;
-                                            room.state_json.used_ores.push(name.clone());
-                                            room.state_json.round += 1;
-                                            room.state_json.turn_secs = (12_u64
-                                                .saturating_sub(room.state_json.round as u64 / 4))
-                                            .max(7);
-                                            let (nw, nl) = pick_bomb_layer(
-                                                &self.data,
-                                                &room.state_json.used_ores,
-                                            );
-                                            room.state_json.turn_idx =
-                                                next_alive_index(&room.state_json.players, idx);
-                                            room.state_json.current_world = nw;
-                                            room.state_json.current_layer = nl;
-                                            room.state_json.turn_deadline_ms =
-                                                now_epoch_ms() + room.state_json.turn_secs * 1000;
-                                            room.state_json.rev =
-                                                room.state_json.rev.saturating_add(1);
-                                            room.state_json.last_event =
-                                                format!("✔ @{uname} named {name}!");
-                                            self.bomb_turn_rev = room.state_json.rev;
-                                            self.bomb_turn_started = Instant::now();
-                                            self.bomb_input.clear();
-                                            self.bomb_feedback.clear();
-                                            self.bomb_room = Some(room.clone());
-                                            cloud::spawn_update_bomb_room(
-                                                self.cloud_session(),
-                                                room,
-                                                self.cloud_tx.clone(),
-                                                ctx.clone(),
-                                            );
-                                        }
-                                        Err(msg) => {
-                                            self.bomb_feedback = format!("✕ {msg}");
-                                            self.bomb_focus_input = true;
-                                        }
-                                    }
+                                    submitted_guess = Some(self.bomb_input.clone());
                                 }
                             });
+                            if self.bomb_hints_enabled {
+                                let hints = hint_suggestions(
+                                    &self.data,
+                                    &room.state_json.current_world,
+                                    &room.state_json.current_layer,
+                                    &self.bomb_input,
+                                    &room.state_json.used_ores,
+                                    room_rules,
+                                );
+                                if !hints.is_empty() {
+                                    ui.add_space(4.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(RichText::new("💡").size(11.5).color(t::gold()));
+                                        for h in hints {
+                                            if ui.small_button(&h).clicked() {
+                                                submitted_guess = Some(h);
+                                            }
+                                        }
+                                    });
+                                }
+                            }
+                            if let Some(guess) = submitted_guess {
+                                match check_ore_for_rules(
+                                    &self.data,
+                                    &room.state_json.current_world,
+                                    &room.state_json.current_layer,
+                                    &guess,
+                                    &room.state_json.used_ores,
+                                    room_rules,
+                                ) {
+                                    Ok(ore) => {
+                                        let name = ore.name.clone();
+                                        let idx = room.state_json.turn_idx;
+                                        let uname = room.state_json.players[idx].username.clone();
+                                        room.state_json.players[idx].score += 1;
+                                        room.state_json.used_ores.push(name.clone());
+                                        room.state_json.round += 1;
+                                        let min_s = if room_rules == BombRules::Hardcore {
+                                            5
+                                        } else {
+                                            7
+                                        };
+                                        room.state_json.turn_secs = (room_rules
+                                            .initial_secs()
+                                            .saturating_sub(room.state_json.round as u64 / 4))
+                                        .max(min_s);
+                                        let (nw, nl) = pick_bomb_target(
+                                            &self.data,
+                                            &room.state_json.used_ores,
+                                            room_rules,
+                                        );
+                                        room.state_json.turn_idx =
+                                            next_alive_index(&room.state_json.players, idx);
+                                        room.state_json.current_world = nw;
+                                        room.state_json.current_layer = nl;
+                                        room.state_json.turn_deadline_ms =
+                                            now_epoch_ms() + room.state_json.turn_secs * 1000;
+                                        room.state_json.rev =
+                                            room.state_json.rev.saturating_add(1);
+                                        room.state_json.last_event =
+                                            format!("✔ @{uname} named {name}!");
+                                        self.bomb_turn_rev = room.state_json.rev;
+                                        self.bomb_turn_started = Instant::now();
+                                        self.bomb_input.clear();
+                                        self.bomb_feedback.clear();
+                                        self.bomb_room = Some(room.clone());
+                                        cloud::spawn_update_bomb_room(
+                                            self.cloud_session(),
+                                            room,
+                                            self.cloud_tx.clone(),
+                                            ctx.clone(),
+                                        );
+                                    }
+                                    Err(msg) => {
+                                        self.bomb_feedback = format!("✕ {msg}");
+                                        self.bomb_focus_input = true;
+                                    }
+                                }
+                            }
                         } else if let Some(ap) = active_player {
                             ui.vertical_centered(|ui| {
                                 ui.label(
@@ -939,6 +1199,41 @@ impl App {
                             });
                         }
                     } else {
+                        // Record finished match once per (code, rev)
+                        let finish_key = format!("{}:{}", room.code, room.state_json.rev);
+                        if self.bomb_last_recorded != finish_key {
+                            self.bomb_last_recorded = finish_key;
+                            let won = !self.save.cloud_username.is_empty()
+                                && room
+                                    .state_json
+                                    .winner
+                                    .eq_ignore_ascii_case(&self.save.cloud_username);
+                            if won && room.state_json.players.len() > 1 {
+                                self.save.bomb_multi_wins += 1;
+                            }
+                            let my_score = room
+                                .state_json
+                                .players
+                                .iter()
+                                .find(|p| p.user_id == my_id)
+                                .map(|p| p.score)
+                                .unwrap_or(0);
+                            self.save.bomb_history.insert(
+                                0,
+                                v22::BombMatchRecord {
+                                    date: now_sync_timestamp(),
+                                    mode: BombRules::from_str(&room.state_json.mode)
+                                        .label()
+                                        .to_owned(),
+                                    players_count: room.state_json.players.len(),
+                                    winner: room.state_json.winner.clone(),
+                                    won,
+                                    my_score,
+                                },
+                            );
+                            self.save.bomb_history.truncate(20);
+                            self.persist();
+                        }
                         // Finished
                         ui.vertical_centered(|ui| {
                             ui.label(

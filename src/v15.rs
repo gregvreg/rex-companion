@@ -276,16 +276,36 @@ impl App {
             0.0
         };
 
-        // Pickaxe counts from first element of loadout
-        let mut pickaxe_counts: HashMap<String, usize> = HashMap::new();
+        // Pickaxe comparator: count, globals, and rarest drop per pickaxe (first element of loadout)
+        let mut pickaxe_map: HashMap<String, (usize, usize, String, f64)> = HashMap::new();
         let mut drops_with_pickaxe = 0usize;
         for drop in drops {
             if let Some(pick) = extract_pickaxe(&drop.loadout) {
-                *pickaxe_counts.entry(pick).or_insert(0) += 1;
+                let tier = ore_tiers.get(&drop.ore_key).map(String::as_str).unwrap_or("");
+                let is_g = is_global_drop(tier, drop.variant);
+                let entry = pickaxe_map
+                    .entry(pick)
+                    .or_insert_with(|| (0, 0, String::new(), 0.0));
+                entry.0 += 1;
+                if is_g {
+                    entry.1 += 1;
+                }
+                if drop.rarity_value >= entry.3 {
+                    entry.3 = drop.rarity_value;
+                    let vb = if drop.variant == discord::Variant::Normal {
+                        String::new()
+                    } else {
+                        format!("{} ", drop.variant.badge())
+                    };
+                    entry.2 = format!("{vb}{} ({})", drop.ore_name, drop.rarity_text);
+                }
                 drops_with_pickaxe += 1;
             }
         }
-        let mut pickaxe_rows: Vec<(String, usize)> = pickaxe_counts.into_iter().collect();
+        let mut pickaxe_rows: Vec<(String, usize, usize, String)> = pickaxe_map
+            .into_iter()
+            .map(|(k, (c, g, r, _))| (k, c, g, r))
+            .collect();
         pickaxe_rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
         ScrollArea::vertical()
@@ -531,21 +551,29 @@ impl App {
 
                 ui.add_space(10.0);
 
-                // 3. Drops by Pickaxe (%)
+                // 3. Pickaxe Comparator (% of drops, Globals, Rarest drop)
                 if !pickaxe_rows.is_empty() {
                     t::card().inner_margin(Margin::same(16)).show(ui, |ui| {
                         ui.set_width((avail_w - 34.0).max(220.0));
-                        t::section(ui, "⛏ Drops by Pickaxe (%)");
+                        t::section(ui, "⛏ Pickaxe Comparator (Drops %, Globals & Rarest)");
                         let denom = drops_with_pickaxe.max(1) as f32;
-                        for (pick, cnt) in &pickaxe_rows {
+                        for (pick, cnt, globs, rarest) in &pickaxe_rows {
                             let pct = (*cnt as f32 / denom) * 100.0;
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label(
                                     RichText::new(pick)
-                                        .size(13.0)
+                                        .size(13.5)
                                         .strong()
                                         .color(t::text()),
                                 );
+                                if *globs > 0 {
+                                    ui.label(
+                                        RichText::new(format!("🌍 {globs} global(s)"))
+                                            .size(11.5)
+                                            .strong()
+                                            .color(t::gold()),
+                                    );
+                                }
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(
                                         RichText::new(format!("{cnt}  ({pct:.1}%)"))
@@ -556,7 +584,14 @@ impl App {
                                 });
                             });
                             t::progress_bar(ui, *cnt as f32 / denom, t::accent());
-                            ui.add_space(6.0);
+                            if !rarest.is_empty() {
+                                ui.label(
+                                    RichText::new(format!("🏆 Rarest: {rarest}"))
+                                        .size(11.5)
+                                        .color(t::muted()),
+                                );
+                            }
+                            ui.add_space(8.0);
                         }
                     });
                     ui.add_space(10.0);
