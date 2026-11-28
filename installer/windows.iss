@@ -37,12 +37,14 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\target\release\rex-companion.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\target\release\uninstall.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\data\*.xlsx"; DestDir: "{app}\data"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\REx Reincarnated Companion"; Filename: "{app}\rex-companion.exe"; IconFilename: "{app}\icon.ico"
+Name: "{autoprograms}\Uninstall REx Companion"; Filename: "{app}\uninstall.exe"; IconFilename: "{app}\icon.ico"
 Name: "{autodesktop}\REx Reincarnated Companion"; Filename: "{app}\rex-companion.exe"; IconFilename: "{app}\icon.ico"; Tasks: desktopicon
 
 [Run]

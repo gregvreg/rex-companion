@@ -1,6 +1,6 @@
 //! Interface : navigation et pages.
 
-use super::icons::{IconJob, Icons};
+use super::icons::IconJob;
 use super::theme::{self as t, Row};
 use super::*;
 use eframe::egui::{
@@ -250,10 +250,17 @@ impl App {
                     }
                 });
             });
+        let panel_bg = if self.page == Page::Profile {
+            badges::resolve_profile_theme(&self.save.profile_theme)
+                .page_bg_tint
+                .unwrap_or_else(t::bg)
+        } else {
+            t::bg()
+        };
         egui::CentralPanel::default()
             .frame(
                 Frame::new()
-                    .fill(t::bg())
+                    .fill(panel_bg)
                     .inner_margin(Margin::symmetric(24, 20)),
             )
             .show(ctx, |ui| match self.page {
@@ -306,8 +313,94 @@ impl App {
                 self.confirm_records = false;
             }
         }
+        if self.erase_all_step == 1 {
+            let mut next_step = false;
+            let mut cancel = false;
+            let modal = egui::Modal::new(egui::Id::new("erase-all-warn-1"))
+                .frame(
+                    t::card()
+                        .stroke(Stroke::new(1.5_f32, t::danger()))
+                        .inner_margin(Margin::same(22)),
+                )
+                .show(ctx, |ui| {
+                    ui.set_width(400.0);
+                    ui.label(
+                        RichText::new("⚠ Warning 1 / 2 — Erase All Data")
+                            .size(16.5)
+                            .strong()
+                            .color(t::danger()),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(
+                            "This will permanently wipe your entire Collection progress, Ionized/Spectral variants, wishlist, Discord Tracker drops & settings, profile customization, and minigame records.",
+                        )
+                        .color(t::text()),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new("Tip: Use Backup & Restore in Settings if you want to keep a copy first.")
+                            .size(12.0)
+                            .color(t::muted()),
+                    );
+                    ui.add_space(16.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if t::danger_button(ui, "Continue (1/2)").clicked() {
+                            next_step = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+            if next_step {
+                self.erase_all_step = 2;
+            } else if cancel || modal.should_close() {
+                self.erase_all_step = 0;
+            }
+        } else if self.erase_all_step == 2 {
+            let mut do_erase = false;
+            let mut cancel = false;
+            let modal = egui::Modal::new(egui::Id::new("erase-all-warn-2"))
+                .frame(
+                    t::card()
+                        .stroke(Stroke::new(2.0_f32, t::danger()))
+                        .inner_margin(Margin::same(22)),
+                )
+                .show(ctx, |ui| {
+                    ui.set_width(400.0);
+                    ui.label(
+                        RichText::new("⚠ Warning 2 / 2 — Final Confirmation")
+                            .size(16.5)
+                            .strong()
+                            .color(t::danger()),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(
+                            "Are you 100% sure? This action CANNOT be undone. All your saved data will be permanently erased.",
+                        )
+                        .strong()
+                        .color(t::text()),
+                    );
+                    ui.add_space(16.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if t::danger_button(ui, "ERASE EVERYTHING").clicked() {
+                            do_erase = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+            if do_erase {
+                self.erase_all_data(ctx);
+            } else if cancel || modal.should_close() {
+                self.erase_all_step = 0;
+            }
+        }
         if self.share_card_open {
-            let ptheme = badges::profile_theme(&self.save.profile_theme);
+            let ptheme = badges::resolve_profile_theme(&self.save.profile_theme);
             let world_list = worlds(&self.data);
             let (done, total) = progress(&self.data.ores, &self.save.completed, None, None);
             let earned_worlds: Vec<String> = world_list
@@ -346,12 +439,35 @@ impl App {
             } else {
                 "Miner"
             };
+            let (r_today, r_week, r_month, r_year) = self.rarest_drop_periods();
+            let fmt_drop = |d: Option<&discord::DiscordDrop>| -> String {
+                match d {
+                    Some(drop) => {
+                        let b = if drop.variant == discord::Variant::Normal {
+                            String::new()
+                        } else {
+                            format!("{} ", drop.variant.badge())
+                        };
+                        format!("{b}{} ({})", drop.ore_name, drop.rarity_text)
+                    }
+                    None => "—".into(),
+                }
+            };
+            let s_today = fmt_drop(r_today);
+            let s_week = fmt_drop(r_week);
+            let s_month = fmt_drop(r_month);
+            let s_year = fmt_drop(r_year);
+
+            let card_w = 540.0_f32;
+            let inner_w = card_w - 36.0;
+            let section_inner_w = inner_w - 22.0;
 
             let mut close_modal = false;
             let modal = egui::Modal::new(egui::Id::new("share-profile-card"))
                 .frame(t::card().inner_margin(Margin::same(20)))
                 .show(ctx, |ui| {
-                    ui.set_width(500.0);
+                    ui.set_min_width(card_w);
+                    ui.set_max_width(card_w);
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new("Shareable Profile Card")
@@ -367,40 +483,23 @@ impl App {
                     });
                     ui.add_space(10.0);
 
-                    // Carte exportable (cette Frame exacte est capturée en image)
+                    // Exportable card (this exact Frame is captured to PNG / clipboard)
                     let card_resp = Frame::new()
                         .fill(ptheme.card_tint)
                         .stroke(Stroke::new(1.5_f32, ptheme.border))
                         .corner_radius(CornerRadius::same(14))
                         .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            let w = ui.available_width();
+                            ui.set_min_width(card_w);
+                            ui.set_max_width(card_w);
                             let (brect, _) =
-                                ui.allocate_exact_size(egui::vec2(w, 64.0), Sense::hover());
-                            let top_rect = Rect::from_min_max(
-                                brect.min,
-                                egui::pos2(brect.right(), brect.center().y),
-                            );
-                            let bot_rect = Rect::from_min_max(
-                                egui::pos2(brect.left(), brect.center().y),
-                                brect.max,
-                            );
-                            ui.painter().rect_filled(
-                                top_rect,
-                                CornerRadius {
-                                    nw: 14,
-                                    ne: 14,
-                                    sw: 0,
-                                    se: 0,
-                                },
-                                ptheme.banner_top,
-                            );
-                            ui.painter()
-                                .rect_filled(bot_rect, CornerRadius::ZERO, ptheme.banner_bottom);
+                                ui.allocate_exact_size(egui::vec2(card_w, 64.0), Sense::hover());
+                            badges::paint_profile_banner(ui, brect, 14, &ptheme);
 
                             Frame::new()
                                 .inner_margin(Margin::symmetric(18, 14))
                                 .show(ui, |ui| {
+                                    ui.set_min_width(inner_w);
+                                    ui.set_max_width(inner_w);
                                     ui.horizontal(|ui| {
                                         let (av_rect, _) = ui.allocate_exact_size(
                                             Vec2::splat(68.0),
@@ -449,7 +548,7 @@ impl App {
                                     });
 
                                     ui.add_space(10.0);
-                                    // Badges on card
+                                    // Badges on card (full inner width)
                                     Frame::new()
                                         .fill(Color32::from_rgb(14, 16, 21))
                                         .stroke(Stroke::new(
@@ -459,7 +558,8 @@ impl App {
                                         .corner_radius(CornerRadius::same(8))
                                         .inner_margin(Margin::symmetric(10, 8))
                                         .show(ui, |ui| {
-                                            ui.set_width(ui.available_width());
+                                            ui.set_min_width(section_inner_w);
+                                            ui.set_max_width(section_inner_w);
                                             ui.label(
                                                 RichText::new("BADGES")
                                                     .size(10.5)
@@ -510,7 +610,70 @@ impl App {
                                             }
                                         });
 
-                                    // Favorite blocks on card (always render ore icons even when images are disabled)
+                                    // Rarest Ore Periods on Share Card (when enabled)
+                                    if self.save.show_profile_rarest_periods {
+                                        ui.add_space(8.0);
+                                        Frame::new()
+                                            .fill(Color32::from_rgb(14, 16, 21))
+                                            .stroke(Stroke::new(
+                                                1.0_f32,
+                                                ptheme.border.gamma_multiply(0.55),
+                                            ))
+                                            .corner_radius(CornerRadius::same(8))
+                                            .inner_margin(Margin::symmetric(10, 8))
+                                            .show(ui, |ui| {
+                                                ui.set_min_width(section_inner_w);
+                                                ui.set_max_width(section_inner_w);
+                                                ui.label(
+                                                    RichText::new("RAREST FINDS")
+                                                        .size(10.5)
+                                                        .strong()
+                                                        .color(ptheme.accent),
+                                                );
+                                                ui.add_space(4.0);
+                                                let half_w = ((section_inner_w - 8.0) * 0.5).floor();
+                                                let rows = [
+                                                    (("Today", &s_today), ("This week", &s_week)),
+                                                    (("This month", &s_month), ("This year", &s_year)),
+                                                ];
+                                                for (left_item, right_item) in rows {
+                                                    ui.horizontal(|ui| {
+                                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                                        for (lbl, val) in [left_item, right_item] {
+                                                            ui.allocate_ui_with_layout(
+                                                                egui::vec2(half_w, 0.0),
+                                                                Layout::top_down(Align::LEFT),
+                                                                |ui| {
+                                                                    ui.set_min_width(half_w);
+                                                                    ui.set_max_width(half_w);
+                                                                    ui.label(
+                                                                        RichText::new(lbl)
+                                                                            .size(10.5)
+                                                                            .color(Color32::from_rgb(
+                                                                                136, 144, 160,
+                                                                            )),
+                                                                    );
+                                                                    ui.add(
+                                                                        egui::Label::new(
+                                                                            RichText::new(val)
+                                                                                .size(12.0)
+                                                                                .strong()
+                                                                                .color(Color32::from_rgb(
+                                                                                    232, 235, 240,
+                                                                                )),
+                                                                        )
+                                                                        .truncate(),
+                                                                    );
+                                                                },
+                                                            );
+                                                        }
+                                                    });
+                                                    ui.add_space(4.0);
+                                                }
+                                            });
+                                    }
+
+                                    // Favorite blocks on card (locked to same full inner width)
                                     if !self.save.favorite_ores.is_empty() {
                                         ui.add_space(8.0);
                                         Frame::new()
@@ -522,7 +685,8 @@ impl App {
                                             .corner_radius(CornerRadius::same(8))
                                             .inner_margin(Margin::symmetric(10, 8))
                                             .show(ui, |ui| {
-                                                ui.set_width(ui.available_width());
+                                                ui.set_min_width(section_inner_w);
+                                                ui.set_max_width(section_inner_w);
                                                 ui.label(
                                                     RichText::new("FAVORITE BLOCKS")
                                                         .size(10.5)
@@ -532,7 +696,7 @@ impl App {
                                                 ui.add_space(4.0);
                                                 ui.horizontal_wrapped(|ui| {
                                                     ui.spacing_mut().item_spacing =
-                                                        egui::vec2(8.0, 6.0);
+                                                        egui::vec2(6.0, 6.0);
                                                     for ore_name in &self.save.favorite_ores {
                                                         let tier = self
                                                             .data
@@ -609,11 +773,16 @@ impl App {
                             } else {
                                 self.save.favorite_ores.join(", ")
                             };
-                            let text_card = format!(
+                            let mut text_card = format!(
                                 "**{display_name}** ({rank}) — REx: Reincarnated\nProgress: {done}/{total} blocks\nBadges: {} world(s) · {} layer(s)\nFavorite blocks: {favs}",
                                 earned_worlds.len(),
                                 earned_layers.len()
                             );
+                            if self.save.show_profile_rarest_periods {
+                                text_card.push_str(&format!(
+                                    "\nRarest today: {s_today} · Week: {s_week} · Month: {s_month} · Year: {s_year}"
+                                ));
+                            }
                             if let Ok(mut cb) = arboard::Clipboard::new() {
                                 if cb.set_text(text_card).is_ok() {
                                     self.share_feedback =
@@ -770,7 +939,17 @@ impl App {
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     t::section(ui, "Release Logs");
-                    let logs: [(&str, &[&str]); 4] = [
+                    let logs: [(&str, &[&str]); 5] = [
+                        (
+                            "v1.4.1",
+                            &[
+                                "Fixed Collection layer columns strictly bounded to window width (no overlapping or right-edge overflow across any world).",
+                                "Unlockable custom Profile Themes & backgrounds for every completed World and Layer.",
+                                "New Rarity Guesser minigame (logarithmic rarity slider + proximity points).",
+                                "Share Card upgraded with Rarest Ore Periods & aligned full-width Badges/Favorite Blocks.",
+                                "Erase All Data option in Settings (2-step warning), Arch Linux responsiveness fixes, cleaner logo, Encyclopedia spacing & Windows uninstall.exe.",
+                            ],
+                        ),
                         (
                             "v1.4.0",
                             &[
@@ -1302,9 +1481,11 @@ impl App {
         } else {
             ui.label(RichText::new(&o.name).size(22.0).strong().color(t::text()));
         }
+        ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             if !tier.is_empty() {
                 t::tier_badge(ui, tier, tier_color(tier));
+                ui.add_space(10.0);
             }
             ui.label(RichText::new(format!("{} · {}", o.world, o.layer)).color(t::muted()));
         });
@@ -1788,9 +1969,12 @@ impl App {
 
         ui.add_space(10.0);
         let world_list = worlds(&self.data);
-        let (cols, card_w) = grid(ui.available_width(), 170.0, 8.0);
-        for chunk in world_list.chunks(cols) {
+        let world_avail = (ui.available_width() - 4.0).max(200.0);
+        let (w_cols, card_w) = grid(world_avail, 170.0, 8.0);
+        let card_w = card_w.floor();
+        for chunk in world_list.chunks(w_cols) {
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 for w in chunk {
                     let (d, tt) = progress(&self.data.ores, &self.save.completed, Some(w), None);
                     let selected = self.world == *w;
@@ -1799,10 +1983,11 @@ impl App {
                     }
                 }
             });
+            ui.add_space(6.0);
         }
 
         // Best Layers to Hunt recommendation
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         egui::CollapsingHeader::new(
             RichText::new("🧭 Best Layers to Hunt")
                 .size(12.5)
@@ -1919,22 +2104,25 @@ impl App {
             .collect();
         let mut toggles = Vec::new();
         if self.world != "All" {
-            // World selected: responsive grid of layer columns (e.g. Moon Stone, Moon Mantle, Moon Core, Rocc, Cave Exclusive), rarest at top, never overflowing horizontally.
+            // World selected: strictly bounded responsive grid of layer columns, rarest at top, guaranteed never to overflow horizontally.
             let world_layers: Vec<String> = layers(&self.data, &self.world)
                 .into_iter()
                 .map(|(_, l)| l)
                 .collect();
-            let avail_w = (ui.available_width() - 12.0).max(240.0);
-            let (cols, col_w) = grid(avail_w, 255.0, 10.0);
-            let inner_w = (col_w - 22.0).max(180.0);
+            let gap = 10.0_f32;
             ScrollArea::vertical()
-                .id_salt("comp-layer-grid-v")
+                .id_salt(("comp-layer-grid-v", &self.world))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
+                    let avail_w = (ui.available_width() - 16.0).max(220.0);
+                    let (cols, raw_col_w) = grid(avail_w, 245.0, gap);
+                    let col_w = raw_col_w.floor().max(180.0);
+                    let inner_w = (col_w - 22.0).max(150.0);
+
+                    ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
                     for chunk in world_layers.chunks(cols) {
                         ui.horizontal_top(|ui| {
-                            ui.spacing_mut().item_spacing.x = 10.0;
+                            ui.spacing_mut().item_spacing.x = gap;
                             for layer_name in chunk {
                                 let col_entries: Vec<&CompletionEntry> = entries
                                     .iter()
@@ -1946,140 +2134,167 @@ impl App {
                                     Some(&self.world),
                                     Some(layer_name),
                                 );
-                                t::card()
-                                    .inner_margin(Margin::same(10))
-                                    .show(ui, |ui| {
-                                        ui.set_width(inner_w);
-                                        ui.horizontal(|ui| {
-                                            let (br, _) = ui.allocate_exact_size(
-                                                Vec2::splat(22.0),
-                                                Sense::hover(),
-                                            );
-                                            badges::paint_layer_badge(
-                                                ui,
-                                                br,
-                                                &self.world,
-                                                layer_name,
-                                                ltot > 0 && ldone == ltot,
-                                            );
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(layer_name)
-                                                        .size(13.5)
-                                                        .strong()
-                                                        .color(t::text()),
-                                                )
-                                                .truncate(),
-                                            );
-                                            ui.with_layout(
-                                                Layout::right_to_left(Align::Center),
-                                                |ui| {
-                                                    ui.label(
-                                                        RichText::new(format!("{ldone}/{ltot}"))
-                                                            .size(11.5)
-                                                            .color(if ltot > 0 && ldone == ltot {
-                                                                t::success()
-                                                            } else {
-                                                                t::muted()
-                                                            }),
-                                                    );
-                                                },
-                                            );
-                                        });
-                                        ui.add_space(4.0);
-                                        t::progress_bar(
-                                            ui,
-                                            ratio(ldone, ltot),
-                                            if ltot > 0 && ldone == ltot {
-                                                t::success()
-                                            } else {
-                                                t::accent()
-                                            },
-                                        );
-                                        ui.add_space(8.0);
-                                        if col_entries.is_empty() {
-                                            ui.label(
-                                                RichText::new("All obtained / filtered out")
-                                                    .size(11.5)
-                                                    .color(t::faint()),
-                                            );
-                                        } else {
-                                            ui.spacing_mut().item_spacing.y = 4.0;
-                                            for entry in col_entries {
-                                                let checked =
-                                                    self.save.completed.contains(&entry.key);
-                                                let has_ion = self
-                                                    .save
-                                                    .completed_ionized
-                                                    .contains(&entry.key);
-                                                let has_spec = self
-                                                    .save
-                                                    .completed_spectral
-                                                    .contains(&entry.key);
-                                                let variant_tag = match (has_ion, has_spec) {
-                                                    (true, true) => "⚡🌌 · ",
-                                                    (true, false) => "⚡ · ",
-                                                    (false, true) => "🌌 · ",
-                                                    (false, false) => "",
-                                                };
-                                                let obtained_str = if checked {
-                                                    self.save
-                                                        .completed_at
-                                                        .get(&entry.key)
-                                                        .filter(|ts| !ts.is_empty())
-                                                        .map(|ts| {
-                                                            format!(
-                                                                "Obtained on {}",
-                                                                format_obtained_timestamp(ts)
-                                                            )
-                                                        })
-                                                } else {
-                                                    None
-                                                };
-                                                let sub = if let Some(ref ts) = obtained_str {
-                                                    if layer_name == "Cave Exclusive" {
-                                                        format!(
-                                                            "{variant_tag}{} · {ts}",
-                                                            entry.layers.join(", ")
-                                                        )
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(col_w, 0.0),
+                                    Layout::top_down(Align::LEFT),
+                                    |ui| {
+                                        ui.set_min_width(col_w);
+                                        ui.set_max_width(col_w);
+                                        t::card()
+                                            .inner_margin(Margin::same(10))
+                                            .show(ui, |ui| {
+                                                ui.set_min_width(inner_w);
+                                                ui.set_max_width(inner_w);
+
+                                                // Strictly bounded header row: [badge] [truncated name] [count]
+                                                ui.allocate_ui_with_layout(
+                                                    egui::vec2(inner_w, 24.0),
+                                                    Layout::left_to_right(Align::Center),
+                                                    |ui| {
+                                                        ui.set_max_width(inner_w);
+                                                        let (br, _) = ui.allocate_exact_size(
+                                                            Vec2::splat(22.0),
+                                                            Sense::hover(),
+                                                        );
+                                                        badges::paint_layer_badge(
+                                                            ui,
+                                                            br,
+                                                            &self.world,
+                                                            layer_name,
+                                                            ltot > 0 && ldone == ltot,
+                                                        );
+                                                        let count_str = format!("{ldone}/{ltot}");
+                                                        let name_max_w = (inner_w - 22.0 - 54.0).max(60.0);
+                                                        ui.allocate_ui_with_layout(
+                                                            egui::vec2(name_max_w, 22.0),
+                                                            Layout::left_to_right(Align::Center),
+                                                            |ui| {
+                                                                ui.set_max_width(name_max_w);
+                                                                ui.add(
+                                                                    egui::Label::new(
+                                                                        RichText::new(layer_name)
+                                                                            .size(13.5)
+                                                                            .strong()
+                                                                            .color(t::text()),
+                                                                    )
+                                                                    .truncate(),
+                                                                );
+                                                            },
+                                                        );
+                                                        ui.with_layout(
+                                                            Layout::right_to_left(Align::Center),
+                                                            |ui| {
+                                                                ui.label(
+                                                                    RichText::new(count_str)
+                                                                        .size(11.5)
+                                                                        .color(if ltot > 0 && ldone == ltot {
+                                                                            t::success()
+                                                                        } else {
+                                                                            t::muted()
+                                                                        }),
+                                                                );
+                                                            },
+                                                        );
+                                                    },
+                                                );
+                                                ui.add_space(4.0);
+                                                t::progress_bar(
+                                                    ui,
+                                                    ratio(ldone, ltot),
+                                                    if ltot > 0 && ldone == ltot {
+                                                        t::success()
                                                     } else {
-                                                        format!("{variant_tag}{ts}")
-                                                    }
-                                                } else if layer_name == "Cave Exclusive" {
-                                                    format!(
-                                                        "{variant_tag}{} · {}",
-                                                        entry.layers.join(", "),
-                                                        Self::rarity(entry.rarity)
-                                                    )
+                                                        t::accent()
+                                                    },
+                                                );
+                                                ui.add_space(8.0);
+                                                if col_entries.is_empty() {
+                                                    ui.label(
+                                                        RichText::new("All obtained / filtered out")
+                                                            .size(11.5)
+                                                            .color(t::faint()),
+                                                    );
                                                 } else {
-                                                    format!(
-                                                        "{variant_tag}{}",
-                                                        Self::rarity(entry.rarity)
-                                                    )
-                                                };
-                                                let resp = Row {
-                                                    name: &entry.name,
-                                                    subtitle: &sub,
-                                                    right_top: "",
-                                                    right_bottom: "",
-                                                    right_bottom_color: t::muted(),
-                                                    selected: checked,
-                                                    height: 48.0,
+                                                    ui.spacing_mut().item_spacing.y = 4.0;
+                                                    for entry in col_entries {
+                                                        let checked =
+                                                            self.save.completed.contains(&entry.key);
+                                                        let has_ion = self
+                                                            .save
+                                                            .completed_ionized
+                                                            .contains(&entry.key);
+                                                        let has_spec = self
+                                                            .save
+                                                            .completed_spectral
+                                                            .contains(&entry.key);
+                                                        let variant_tag = match (has_ion, has_spec) {
+                                                            (true, true) => "⚡🌌 · ",
+                                                            (true, false) => "⚡ · ",
+                                                            (false, true) => "🌌 · ",
+                                                            (false, false) => "",
+                                                        };
+                                                        let obtained_str = if checked {
+                                                            self.save
+                                                                .completed_at
+                                                                .get(&entry.key)
+                                                                .filter(|ts| !ts.is_empty())
+                                                                .map(|ts| {
+                                                                    format!(
+                                                                        "Obtained on {}",
+                                                                        format_obtained_timestamp(ts)
+                                                                    )
+                                                                })
+                                                        } else {
+                                                            None
+                                                        };
+                                                        let sub = if let Some(ref ts) = obtained_str {
+                                                            if layer_name == "Cave Exclusive" {
+                                                                format!(
+                                                                    "{variant_tag}{} · {ts}",
+                                                                    entry.layers.join(", ")
+                                                                )
+                                                            } else {
+                                                                format!("{variant_tag}{ts}")
+                                                            }
+                                                        } else if layer_name == "Cave Exclusive" {
+                                                            format!(
+                                                                "{variant_tag}{} · {}",
+                                                                entry.layers.join(", "),
+                                                                Self::rarity(entry.rarity)
+                                                            )
+                                                        } else {
+                                                            format!(
+                                                                "{variant_tag}{}",
+                                                                Self::rarity(entry.rarity)
+                                                            )
+                                                        };
+                                                        let resp = Row {
+                                                            name: &entry.name,
+                                                            subtitle: &sub,
+                                                            right_top: "",
+                                                            right_bottom: "",
+                                                            right_bottom_color: t::muted(),
+                                                            selected: checked,
+                                                            height: 48.0,
+                                                        }
+                                                        .show(ui, &self.icons);
+                                                        paint_check(ui, resp.rect, checked);
+                                                        if resp.clicked() {
+                                                            toggles.push((entry.key.clone(), checked));
+                                                        }
+                                                    }
                                                 }
-                                                .show(ui, &self.icons);
-                                                paint_check(ui, resp.rect, checked);
-                                                if resp.clicked() {
-                                                    toggles.push((entry.key.clone(), checked));
-                                                }
-                                            }
-                                        }
-                                    });
+                                            });
+                                    },
+                                );
                             }
                         });
                     }
                 });
         } else {
-            let (cols, col_w) = grid(ui.available_width(), 290.0, 8.0);
+            let avail_w = (ui.available_width() - 16.0).max(220.0);
+            let (cols, raw_col_w) = grid(avail_w, 280.0, 8.0);
+            let col_w = raw_col_w.floor();
             let rows = entries.len().div_ceil(cols);
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
             ScrollArea::vertical()
@@ -2535,7 +2750,7 @@ impl App {
         } else {
             self.avatar_texture.clone()
         };
-        let ptheme = badges::profile_theme(&self.save.profile_theme);
+        let ptheme = badges::resolve_profile_theme(&self.save.profile_theme);
 
         // Carte de profil style Discord
         Frame::new()
@@ -2546,37 +2761,10 @@ impl App {
                 ui.set_width(ui.available_width());
                 let card_w = ui.available_width();
 
-                // Bannière supérieure avec thème de profil
+                // Bannière supérieure avec thème de profil (et motifs spéciaux complétionniste)
                 let (banner_rect, _) =
                     ui.allocate_exact_size(egui::vec2(card_w, 60.0), Sense::hover());
-                let top_rect = Rect::from_min_max(
-                    banner_rect.min,
-                    egui::pos2(banner_rect.right(), banner_rect.center().y),
-                );
-                let bot_rect = Rect::from_min_max(
-                    egui::pos2(banner_rect.left(), banner_rect.center().y),
-                    banner_rect.max,
-                );
-                ui.painter().rect_filled(
-                    top_rect,
-                    CornerRadius {
-                        nw: 12,
-                        ne: 12,
-                        sw: 0,
-                        se: 0,
-                    },
-                    ptheme.banner_top,
-                );
-                ui.painter()
-                    .rect_filled(bot_rect, CornerRadius::ZERO, ptheme.banner_bottom);
-                // Ligne décorative discrète en bas de bannière
-                ui.painter().line_segment(
-                    [
-                        egui::pos2(banner_rect.left(), banner_rect.bottom()),
-                        egui::pos2(banner_rect.right(), banner_rect.bottom()),
-                    ],
-                    Stroke::new(1.0_f32, ptheme.border.gamma_multiply(0.6)),
-                );
+                badges::paint_profile_banner(ui, banner_rect, 12, &ptheme);
 
                 // Corps du profil (avatar + pseudo + barre de badges Discord)
                 Frame::new()
@@ -2809,8 +2997,13 @@ impl App {
                                         .size(13.0)
                                         .color(t::muted()),
                                 );
+                                let active_id = if self.save.profile_theme.is_empty() {
+                                    "cobalt".to_owned()
+                                } else {
+                                    self.save.profile_theme.clone()
+                                };
                                 for pt in &badges::PROFILE_THEMES {
-                                    let active = ptheme.id == pt.id;
+                                    let active = active_id == pt.id;
                                     let btn = egui::Button::new(
                                         RichText::new(pt.label).size(12.0).color(if active {
                                             Color32::from_rgb(16, 18, 22)
@@ -2831,6 +3024,103 @@ impl App {
                                     if ui.add(btn).clicked() {
                                         self.save.profile_theme = pt.id.to_owned();
                                         self.persist();
+                                    }
+                                }
+                            });
+
+                            ui.add_space(6.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new("Completionist Themes (World / Layer)")
+                                        .size(12.5)
+                                        .color(t::gold()),
+                                );
+                                let unlocked_worlds: Vec<&String> = world_statuses
+                                    .iter()
+                                    .filter(|w| w.3)
+                                    .map(|w| &w.0)
+                                    .collect();
+                                let unlocked_layers: Vec<(&String, &String)> = layer_statuses
+                                    .iter()
+                                    .filter(|l| l.4)
+                                    .map(|l| (&l.0, &l.1))
+                                    .collect();
+                                if unlocked_worlds.is_empty() && unlocked_layers.is_empty() {
+                                    ui.label(
+                                        RichText::new(
+                                            "Complete any World or Layer 100% in Collection to unlock its custom Profile Theme & background.",
+                                        )
+                                        .size(11.5)
+                                        .color(t::faint()),
+                                    );
+                                } else {
+                                    for w in unlocked_worlds {
+                                        let tid = format!("world:{w}");
+                                        let th = badges::world_completion_theme(w);
+                                        let active = self.save.profile_theme == tid;
+                                        let btn = egui::Button::new(
+                                            RichText::new(format!("🏆 {w}"))
+                                                .size(12.0)
+                                                .color(if active {
+                                                    Color32::from_rgb(16, 18, 22)
+                                                } else {
+                                                    Color32::from_rgb(245, 235, 200)
+                                                }),
+                                        )
+                                        .fill(if active {
+                                            th.accent
+                                        } else {
+                                            th.banner_bottom
+                                        })
+                                        .stroke(Stroke::new(
+                                            if active { 1.6_f32 } else { 1.0_f32 },
+                                            th.border,
+                                        ))
+                                        .corner_radius(CornerRadius::same(255));
+                                        if ui
+                                            .add(btn)
+                                            .on_hover_text(format!(
+                                                "World Completionist Theme & Background · {w}"
+                                            ))
+                                            .clicked()
+                                        {
+                                            self.save.profile_theme = tid;
+                                            self.persist();
+                                        }
+                                    }
+                                    for (w, l) in unlocked_layers {
+                                        let tid = format!("layer:{w}::{l}");
+                                        let th = badges::layer_completion_theme(w, l);
+                                        let active = self.save.profile_theme == tid;
+                                        let btn = egui::Button::new(
+                                            RichText::new(format!("✦ {l}"))
+                                                .size(11.5)
+                                                .color(if active {
+                                                    Color32::from_rgb(16, 18, 22)
+                                                } else {
+                                                    Color32::from_rgb(225, 228, 234)
+                                                }),
+                                        )
+                                        .fill(if active {
+                                            th.accent
+                                        } else {
+                                            th.banner_bottom
+                                        })
+                                        .stroke(Stroke::new(
+                                            if active { 1.5_f32 } else { 1.0_f32 },
+                                            th.accent,
+                                        ))
+                                        .corner_radius(CornerRadius::same(255));
+                                        if ui
+                                            .add(btn)
+                                            .on_hover_text(format!(
+                                                "Layer Completionist Theme & Background · {w} · {l}"
+                                            ))
+                                            .clicked()
+                                        {
+                                            self.save.profile_theme = tid;
+                                            self.persist();
+                                        }
                                     }
                                 }
                             });
@@ -3273,6 +3563,7 @@ impl App {
                 &[
                     (MiniGame::Higher, "Higher or Lower"),
                     (MiniGame::Memory, "Memory Match"),
+                    (MiniGame::Guesser, "Rarity Guesser"),
                 ],
             );
         });
@@ -3280,6 +3571,7 @@ impl App {
         match self.minigame {
             MiniGame::Higher => self.higher_game(ui),
             MiniGame::Memory => self.memory_game(ui),
+            MiniGame::Guesser => self.guesser_game(ui),
         }
     }
 
@@ -3626,6 +3918,228 @@ impl App {
                 }
             }
         }
+    }
+
+    fn guesser_game(&mut self, ui: &mut Ui) {
+        if self.data.ores.is_empty() {
+            ui.label(RichText::new("No ores loaded.").color(t::muted()));
+            return;
+        }
+        if self.guesser_ore >= self.data.ores.len() {
+            self.start_guesser_game();
+        }
+        const MAX_ROUNDS: u32 = 5;
+        let best = self.save.records.get("guesser").copied().unwrap_or(0);
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!("Round {} / {MAX_ROUNDS}", self.guesser_round))
+                    .strong()
+                    .color(t::text()),
+            );
+            ui.label(RichText::new("·").color(t::faint()));
+            ui.label(
+                RichText::new(format!("Score  {}", self.guesser_score))
+                    .strong()
+                    .color(t::accent()),
+            );
+            if best > 0 {
+                ui.label(RichText::new("·").color(t::faint()));
+                ui.label(
+                    RichText::new(format!("Best  {best} / {}", MAX_ROUNDS as u64 * 1000))
+                        .color(t::gold()),
+                );
+            }
+            ui.add_space(8.0);
+            if ui.button("New Session").clicked() {
+                self.start_guesser_game();
+            }
+        });
+        ui.add_space(10.0);
+
+        let max_w = ui.available_width().min(620.0);
+        let ore = self.data.ores[self.guesser_ore].clone();
+        let guessed_val = 10_f64.powf(self.guesser_log);
+
+        ScrollArea::vertical()
+            .id_salt("guesser-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_max_width(max_w);
+                t::card().inner_margin(Margin::same(18)).show(ui, |ui| {
+                    ui.set_width((max_w - 38.0).max(200.0));
+                    ui.vertical_centered(|ui| {
+                        t::ore_icon_force(ui, &self.icons, &ore.name, 104.0);
+                        ui.add_space(10.0);
+                        ui.label(
+                            RichText::new(&ore.name)
+                                .size(20.0)
+                                .strong()
+                                .color(t::text()),
+                        );
+                        ui.label(
+                            RichText::new(format!("{} · {}", ore.world, ore.layer))
+                                .size(13.0)
+                                .color(t::muted()),
+                        );
+                        if self.guesser_revealed {
+                            ui.add_space(6.0);
+                            let tier = displayed_tier(&ore);
+                            if !tier.is_empty() {
+                                t::tier_badge(ui, tier, tier_color(tier));
+                            }
+                        }
+                    });
+
+                    ui.add_space(16.0);
+                    ui.label(
+                        RichText::new("Slide to estimate this ore's rarity:")
+                            .size(13.0)
+                            .color(t::muted()),
+                    );
+                    ui.add_space(6.0);
+
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("Your guess:  {}", Self::rarity(guessed_val)))
+                                .size(16.0)
+                                .monospace()
+                                .strong()
+                                .color(t::accent()),
+                        );
+                    });
+                    ui.add_space(6.0);
+
+                    // Full-width logarithmic rarity slider
+                    let slider_w = ui.available_width().max(160.0);
+                    ui.spacing_mut().slider_width = (slider_w - 10.0).max(120.0);
+                    ui.add_enabled(
+                        !self.guesser_revealed,
+                        egui::Slider::new(&mut self.guesser_log, 1.0..=10.0)
+                            .step_by(0.01)
+                            .show_value(false),
+                    );
+
+                    // Scale ticks
+                    let (tick_rect, _) =
+                        ui.allocate_exact_size(egui::vec2(slider_w, 16.0), Sense::hover());
+                    let ticks = [
+                        (1.0, "10"),
+                        (3.0, "1K"),
+                        (5.0, "100K"),
+                        (7.0, "10M"),
+                        (9.0, "1B"),
+                        (10.0, "10B"),
+                    ];
+                    for (logv, lbl) in ticks {
+                        let frac = ((logv - 1.0) / 9.0) as f32;
+                        let x = tick_rect.left() + frac * tick_rect.width();
+                        let align = if logv <= 1.01 {
+                            Align2::LEFT_CENTER
+                        } else if logv >= 9.99 {
+                            Align2::RIGHT_CENTER
+                        } else {
+                            Align2::CENTER_CENTER
+                        };
+                        ui.painter().text(
+                            egui::pos2(x, tick_rect.center().y),
+                            align,
+                            lbl,
+                            FontId::monospace(10.5),
+                            t::faint(),
+                        );
+                    }
+
+                    if self.guesser_revealed {
+                        ui.add_space(12.0);
+                        let actual_log = ore.rarity.max(10.0).log10().clamp(1.0, 10.0);
+                        let (bar_rect, _) =
+                            ui.allocate_exact_size(egui::vec2(slider_w, 20.0), Sense::hover());
+                        let p = ui.painter();
+                        p.rect_filled(bar_rect, CornerRadius::same(6), t::sunken());
+                        let gx = bar_rect.left()
+                            + (((self.guesser_log - 1.0) / 9.0).clamp(0.0, 1.0) as f32)
+                                * bar_rect.width();
+                        let ax = bar_rect.left()
+                            + (((actual_log - 1.0) / 9.0).clamp(0.0, 1.0) as f32)
+                                * bar_rect.width();
+                        // Highlight distance span between guess and actual
+                        let span = Rect::from_min_max(
+                            egui::pos2(gx.min(ax), bar_rect.top() + 5.0),
+                            egui::pos2(gx.max(ax), bar_rect.bottom() - 5.0),
+                        );
+                        p.rect_filled(span, CornerRadius::same(3), t::accent().gamma_multiply(0.35));
+                        // Guess marker (accent) & Actual marker (success)
+                        p.circle_filled(egui::pos2(gx, bar_rect.center().y), 6.0, t::accent());
+                        p.circle_filled(egui::pos2(ax, bar_rect.center().y), 7.0, t::success());
+
+                        ui.add_space(8.0);
+                        let pts_color = if self.guesser_last_pts >= 800 {
+                            t::success()
+                        } else if self.guesser_last_pts >= 450 {
+                            t::gold()
+                        } else {
+                            t::danger()
+                        };
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!("Actual rarity:  {}", Self::rarity(ore.rarity)))
+                                    .size(15.0)
+                                    .monospace()
+                                    .strong()
+                                    .color(t::success()),
+                            );
+                            ui.label(RichText::new("·").color(t::faint()));
+                            ui.label(
+                                RichText::new(format!("+{} pts", self.guesser_last_pts))
+                                    .size(15.0)
+                                    .strong()
+                                    .color(pts_color),
+                            );
+                        });
+                    }
+
+                    ui.add_space(14.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if !self.guesser_revealed {
+                            if t::primary_button(ui, "Lock In Guess").clicked() {
+                                let actual_log = ore.rarity.max(10.0).log10().clamp(1.0, 10.0);
+                                let diff = (self.guesser_log - actual_log).abs();
+                                let pts = (1000.0 * (1.0 - (diff / 2.2).min(1.0))).round() as u64;
+                                self.guesser_last_pts = pts;
+                                self.guesser_score += pts;
+                                self.guesser_revealed = true;
+                                if self.guesser_round >= MAX_ROUNDS {
+                                    self.guesser_finished = true;
+                                    let prev = self.save.records.get("guesser").copied().unwrap_or(0);
+                                    if self.guesser_score > prev {
+                                        self.save.records.insert("guesser".into(), self.guesser_score);
+                                        self.persist();
+                                    }
+                                }
+                            }
+                        } else if self.guesser_finished {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Session complete! Final score: {} / {}",
+                                    self.guesser_score,
+                                    MAX_ROUNDS as u64 * 1000
+                                ))
+                                .size(14.0)
+                                .strong()
+                                .color(t::gold()),
+                            );
+                            ui.add_space(8.0);
+                            if t::primary_button(ui, "Play Again").clicked() {
+                                self.start_guesser_game();
+                            }
+                        } else if t::primary_button(ui, "Next Ore  ▶").clicked() {
+                            self.guesser_round += 1;
+                            self.next_guesser_round();
+                        }
+                    });
+                });
+            });
     }
 
     // ------------------------------------------------------------------
@@ -4069,10 +4583,13 @@ impl App {
                 ui.add_space(10.0);
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    t::section(ui, "Reset");
-                    ui.horizontal(|ui| {
-                        if t::danger_button(ui, "Mini-Game Records").clicked() {
+                    t::section(ui, "Reset & Danger Zone");
+                    ui.horizontal_wrapped(|ui| {
+                        if t::danger_button(ui, "Reset Mini-Game Records").clicked() {
                             self.confirm_records = true;
+                        }
+                        if t::danger_button(ui, "ERASE ALL DATA").clicked() {
+                            self.erase_all_step = 1;
                         }
                     });
                     ui.add_space(6.0);
@@ -4086,37 +4603,7 @@ impl App {
     }
 
     pub(super) fn load_workbook_from(&mut self, ctx: &egui::Context, p: PathBuf) {
-        match parse(&p) {
-            Ok(d) => {
-                self.data = d;
-                if let Ok(meta) = fs::metadata(&p) {
-                    self.save.workbook = p.display().to_string();
-                    self.save.modified = meta
-                        .modified()
-                        .ok()
-                        .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
-                        .map(|d| d.as_secs())
-                        .unwrap_or(0);
-                    self.save.bytes = meta.len();
-                    if let Ok(bytes) = serde_json::to_vec(&self.data) {
-                        let _ = fs::write(config_dir().join("data-cache.json"), bytes);
-                    }
-                }
-                self.selected = 0;
-                self.left = 0;
-                self.right = self.data.ores.len().saturating_sub(1);
-                self.icons = Icons::new(ctx, Self::icon_jobs(&self.data, &self.save));
-                self.persist();
-                self.note = format!(
-                    "Loaded {} ({} ores).",
-                    p.file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| p.display().to_string()),
-                    self.data.ores.len()
-                );
-            }
-            Err(e) => self.note = e,
-        }
+        self.spawn_workbook_load(ctx, p);
     }
 
     fn reload_workbook(&mut self, ctx: &egui::Context) {

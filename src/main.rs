@@ -122,6 +122,7 @@ enum Page {
 enum MiniGame {
     Higher,
     Memory,
+    Guesser,
 }
 #[derive(PartialEq, Clone, Copy)]
 enum MemoryDifficulty {
@@ -187,7 +188,15 @@ struct App {
     memory_moves: u64,
     memory_started: Option<Instant>,
     memory_finished_secs: Option<u64>,
+    guesser_ore: usize,
+    guesser_log: f64,
+    guesser_revealed: bool,
+    guesser_last_pts: u64,
+    guesser_round: u32,
+    guesser_score: u64,
+    guesser_finished: bool,
     confirm_records: bool,
+    erase_all_step: u8,
     logo_texture: Option<egui::TextureHandle>,
     image_tx: Sender<(String, String, String, Result<Vec<u8>, String>)>,
     image_rx: Receiver<(String, String, String, Result<Vec<u8>, String>)>,
@@ -235,6 +244,11 @@ struct App {
     share_card_rect: Option<egui::Rect>,
     share_pending_action: Option<ShareAction>,
     share_feedback: String,
+    share_tx: Sender<String>,
+    share_rx: Receiver<String>,
+    workbook_tx: Sender<(PathBuf, Result<GameData, String>)>,
+    workbook_rx: Receiver<(PathBuf, Result<GameData, String>)>,
+    workbook_loading: bool,
     discord_tx: Sender<discord::DiscordEvent>,
     discord_rx: Receiver<discord::DiscordEvent>,
     discord_syncing: bool,
@@ -1284,6 +1298,7 @@ impl App {
             theme::apply_font(ctx, &save.app_font);
         }
         let mut data = GameData::default();
+        let mut pending_workbook: Option<PathBuf> = None;
         if let Some(p) = discover(&save) {
             if let Ok(m) = fs::metadata(&p) {
                 let mt = m
@@ -1301,21 +1316,10 @@ impl App {
                         .and_then(|b| serde_json::from_slice(&b).ok())
                         .unwrap_or_default();
                     if data.ores.is_empty() || data.cache_version != DATA_CACHE_VERSION {
-                        if let Ok(d) = parse(&p) {
-                            data = d;
-                            if let Ok(b) = serde_json::to_vec(&data) {
-                                let _ = fs::write(&cp, b);
-                            }
-                        }
+                        pending_workbook = Some(p);
                     }
-                } else if let Ok(d) = parse(&p) {
-                    data = d;
-                    save.workbook = p.display().to_string();
-                    save.modified = mt;
-                    save.bytes = m.len();
-                    if let Ok(b) = serde_json::to_vec(&data) {
-                        let _ = fs::write(&cp, b);
-                    }
+                } else {
+                    pending_workbook = Some(p);
                 }
             }
         }
@@ -1347,6 +1351,8 @@ impl App {
         let (decoded_tx, decoded_rx) = mpsc::channel();
         let (avatar_tx, avatar_rx) = mpsc::channel();
         let (picker_tx, picker_rx) = mpsc::channel();
+        let (share_tx, share_rx) = mpsc::channel();
+        let (workbook_tx, workbook_rx) = mpsc::channel();
         let (discord_tx, discord_rx) = mpsc::channel();
         let (update_tx, update_rx) = mpsc::channel();
         let image_inflight = Arc::new(Mutex::new(HashSet::new()));
@@ -1385,7 +1391,15 @@ impl App {
             memory_moves: 0,
             memory_started: None,
             memory_finished_secs: None,
+            guesser_ore: 0,
+            guesser_log: 5.0,
+            guesser_revealed: false,
+            guesser_last_pts: 0,
+            guesser_round: 1,
+            guesser_score: 0,
+            guesser_finished: false,
             confirm_records: false,
+            erase_all_step: 0,
             logo_texture,
             image_tx,
             image_rx,
@@ -1423,6 +1437,11 @@ impl App {
             share_card_rect: None,
             share_pending_action: None,
             share_feedback: String::new(),
+            share_tx,
+            share_rx,
+            workbook_tx,
+            workbook_rx,
+            workbook_loading: false,
             discord_tx,
             discord_rx,
             discord_syncing: false,
@@ -1439,13 +1458,144 @@ impl App {
             update_error: false,
             update_available: None,
         };
+        if let Some(p) = pending_workbook {
+            a.spawn_workbook_load(ctx, p);
+        }
         if !a.save.profile_avatar.is_empty() && !a.save.profile_avatar.starts_with("ore:") {
             let src = a.save.profile_avatar.clone();
             a.load_avatar(ctx, &src);
         }
         a.start_memory_game();
+        a.start_guesser_game();
         a.persist();
         a
+    }
+    fn spawn_workbook_load(&mut self, ctx: &egui::Context, p: PathBuf) {
+        self.workbook_loading = true;
+        self.note = "Loading workbook…".into();
+        let tx = self.workbook_tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let res = parse(&p);
+            let _ = tx.send((p, res));
+            ctx.request_repaint();
+        });
+    }
+    fn poll_workbook(&mut self, ctx: &egui::Context) {
+        while let Ok((p, res)) = self.workbook_rx.try_recv() {
+            self.workbook_loading = false;
+            match res {
+                Ok(d) => {
+                    self.data = d;
+                    if let Ok(meta) = fs::metadata(&p) {
+                        self.save.workbook = p.display().to_string();
+                        self.save.modified = meta
+                            .modified()
+                            .ok()
+                            .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        self.save.bytes = meta.len();
+                        let data_clone = self.data.clone();
+                        let cache_path = config_dir().join("data-cache.json");
+                        std::thread::spawn(move || {
+                            if let Ok(bytes) = serde_json::to_vec(&data_clone) {
+                                let _ = fs::write(cache_path, bytes);
+                            }
+                        });
+                    }
+                    self.selected = 0;
+                    self.left = 0;
+                    self.right = self.data.ores.len().saturating_sub(1);
+                    self.icons = icons::Icons::new(ctx, Self::icon_jobs(&self.data, &self.save));
+                    self.start_memory_game();
+                    self.start_guesser_game();
+                    self.persist();
+                    self.note = format!(
+                        "Loaded {} ({} ores).",
+                        p.file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| p.display().to_string()),
+                        self.data.ores.len()
+                    );
+                }
+                Err(e) => self.note = e,
+            }
+        }
+    }
+    fn poll_share(&mut self) {
+        while let Ok(msg) = self.share_rx.try_recv() {
+            self.share_feedback = msg;
+        }
+    }
+    fn start_guesser_game(&mut self) {
+        self.guesser_round = 1;
+        self.guesser_score = 0;
+        self.guesser_finished = false;
+        self.guesser_last_pts = 0;
+        self.next_guesser_round();
+    }
+    fn next_guesser_round(&mut self) {
+        let valid: Vec<usize> = self
+            .data
+            .ores
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.rarity >= 10.0)
+            .map(|(i, _)| i)
+            .collect();
+        if valid.is_empty() {
+            self.guesser_ore = 0;
+            self.guesser_revealed = false;
+            return;
+        }
+        let mut rng = rand::thread_rng();
+        let idx = valid[rng.gen_range(0..valid.len())];
+        self.guesser_ore = idx;
+        self.guesser_log = 5.0;
+        self.guesser_revealed = false;
+        self.guesser_last_pts = 0;
+    }
+    fn erase_all_data(&mut self, ctx: &egui::Context) {
+        let keep_wb = self.save.workbook.clone();
+        let keep_mod = self.save.modified;
+        let keep_bytes = self.save.bytes;
+        self.save = Save {
+            workbook: keep_wb,
+            modified: keep_mod,
+            bytes: keep_bytes,
+            image_mode: "classic".into(),
+            show_profile_rarest_periods: true,
+            enc_split: 0.38,
+            ..Default::default()
+        };
+        self.higher_streak = 0;
+        self.note.clear();
+        self.search.clear();
+        self.world = "All".into();
+        self.tier = "All".into();
+        self.only_events = false;
+        self.sort = "Rarity ↓".into();
+        self.hide_done = false;
+        self.profile_editing = false;
+        self.profile_name_input = "Explorer".into();
+        self.profile_avatar_input.clear();
+        self.profile_avatar_error.clear();
+        self.avatar_texture = None;
+        self.avatar_loaded_source.clear();
+        self.discord_status.clear();
+        self.discord_error = false;
+        self.drop_search.clear();
+        self.backup_status = "All user data has been erased.".into();
+        self.erase_all_step = 0;
+        self.confirm_records = false;
+        theme::set_app_theme(&self.save.app_theme);
+        theme::set_images_enabled(true);
+        theme::apply(ctx);
+        theme::apply_font(ctx, "default");
+        self.start_memory_game();
+        self.start_guesser_game();
+        self.persist();
     }
     fn start_memory_game(&mut self) {
         let (cols, rows) = self.memory_diff.grid();
@@ -2128,6 +2278,8 @@ fn format_u64_grouped(n: u64) -> String {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_workbook(ctx);
+        self.poll_share();
         self.poll_avatar(ctx);
         self.poll_discord(ctx);
         self.poll_updater(ctx);
@@ -2145,52 +2297,57 @@ impl eframe::App for App {
                 } else {
                     (*img).clone()
                 };
-                match action {
-                    ShareAction::CopyImage => {
-                        let res = arboard::Clipboard::new().and_then(|mut cb| {
-                            cb.set_image(arboard::ImageData {
-                                width: cropped.width(),
-                                height: cropped.height(),
-                                bytes: std::borrow::Cow::Borrowed(cropped.as_raw()),
-                            })
-                        });
-                        self.share_feedback = match res {
-                            Ok(()) => "Card copied to clipboard!".into(),
-                            Err(e) => format!("Clipboard error: {e}"),
-                        };
-                    }
-                    ShareAction::SavePng => {
-                        let name_slug: String = self
-                            .save
-                            .profile_name
-                            .trim()
-                            .chars()
-                            .map(|c| if c.is_alphanumeric() { c } else { '-' })
-                            .collect();
-                        let slug = if name_slug.is_empty() {
-                            "explorer".to_owned()
-                        } else {
-                            name_slug.to_lowercase()
-                        };
-                        let dir = dirs::picture_dir().unwrap_or_else(config_dir);
-                        let _ = fs::create_dir_all(&dir);
-                        let path = dir.join(format!("rex-profile-{slug}.png"));
-                        let res = image::RgbaImage::from_raw(
-                            cropped.width() as u32,
-                            cropped.height() as u32,
-                            cropped.as_raw().to_vec(),
-                        )
-                        .ok_or_else(|| "Invalid image".to_owned())
-                        .and_then(|rgba| {
-                            rgba.save(&path)
-                                .map_err(|e| format!("Save failed: {e}"))
-                        });
-                        self.share_feedback = match res {
-                            Ok(()) => format!("Saved: {}", path.display()),
-                            Err(e) => e,
-                        };
-                    }
-                }
+                let w = cropped.width();
+                let h = cropped.height();
+                let raw = cropped.as_raw().to_vec();
+                let tx = self.share_tx.clone();
+                let ctx_c = ctx.clone();
+                let profile_name = self.save.profile_name.clone();
+                self.share_feedback = "Exporting…".into();
+                std::thread::spawn(move || {
+                    let msg = match action {
+                        ShareAction::CopyImage => {
+                            let res = arboard::Clipboard::new().and_then(|mut cb| {
+                                cb.set_image(arboard::ImageData {
+                                    width: w,
+                                    height: h,
+                                    bytes: std::borrow::Cow::Borrowed(&raw),
+                                })
+                            });
+                            match res {
+                                Ok(()) => "Card copied to clipboard!".into(),
+                                Err(e) => format!("Clipboard error: {e}"),
+                            }
+                        }
+                        ShareAction::SavePng => {
+                            let name_slug: String = profile_name
+                                .trim()
+                                .chars()
+                                .map(|c| if c.is_alphanumeric() { c } else { '-' })
+                                .collect();
+                            let slug = if name_slug.is_empty() {
+                                "explorer".to_owned()
+                            } else {
+                                name_slug.to_lowercase()
+                            };
+                            let dir = dirs::picture_dir().unwrap_or_else(config_dir);
+                            let _ = fs::create_dir_all(&dir);
+                            let path = dir.join(format!("rex-profile-{slug}.png"));
+                            let res = image::RgbaImage::from_raw(w as u32, h as u32, raw)
+                                .ok_or_else(|| "Invalid image".to_owned())
+                                .and_then(|rgba| {
+                                    rgba.save(&path)
+                                        .map_err(|e| format!("Save failed: {e}"))
+                                });
+                            match res {
+                                Ok(()) => format!("Saved: {}", path.display()),
+                                Err(e) => e,
+                            }
+                        }
+                    };
+                    let _ = tx.send(msg);
+                    ctx_c.request_repaint();
+                });
             }
         }
         self.ui(ctx);
@@ -2508,6 +2665,8 @@ fn main() {
         "REx: Reincarnated Companion",
         options,
         Box::new(|cc| {
+            cc.egui_ctx
+                .options_mut(|o| o.theme_preference = egui::ThemePreference::Dark);
             theme::apply(&cc.egui_ctx);
             Ok(Box::new(App::new(&cc.egui_ctx)))
         }),

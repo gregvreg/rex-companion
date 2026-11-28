@@ -340,13 +340,14 @@ fn load_all(
                     Ok(to_color_image(&image))
                 });
                 let _ = tx.send((job.name, result));
-                ctx.request_repaint();
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
             })
         })
         .collect();
     for handle in handles {
         let _ = handle.join();
     }
+    ctx.request_repaint();
 }
 
 type Queue = Mutex<Vec<(IconJob, Option<String>)>>;

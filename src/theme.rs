@@ -774,7 +774,7 @@ pub struct Row<'a> {
 
 impl Row<'_> {
     pub fn show(self, ui: &mut Ui, icons: &Icons) -> Response {
-        let width = ui.available_width();
+        let width = ui.available_width().min(ui.max_rect().width()).max(80.0);
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, self.height), Sense::click());
         if !ui.is_rect_visible(rect) {
             return resp;

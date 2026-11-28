@@ -51,8 +51,8 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Build release binary
-        run: cargo build --release
+      - name: Build release binaries
+        run: cargo build --release --bins
 
       - name: Package portable ZIP
         shell: pwsh
@@ -61,6 +61,7 @@ jobs:
           $pkg = "rex-companion-$tag-windows-x86_64"
           New-Item -ItemType Directory -Force -Path "$pkg\data" | Out-Null
           Copy-Item "target\release\rex-companion.exe" "$pkg\"
+          Copy-Item "target\release\uninstall.exe" "$pkg\"
           Copy-Item "data\*.xlsx" "$pkg\data\"
           Copy-Item "README.md" "$pkg\"
           Compress-Archive -Path "$pkg" -DestinationPath "$pkg.zip" -Force
