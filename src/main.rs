@@ -6,6 +6,7 @@ mod icons;
 mod pages;
 mod theme;
 mod updater;
+mod v15;
 
 use calamine::{open_workbook_auto, Data, Reader};
 use eframe::egui;
@@ -107,6 +108,7 @@ struct Save {
     discord_last_message_id: String,
     discord_drops: Vec<discord::DiscordDrop>,
     max_blocks_mined: u64,
+    farm_sessions: Vec<v15::FarmSession>,
 }
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
@@ -123,6 +125,8 @@ enum MiniGame {
     Higher,
     Memory,
     Guesser,
+    WorldLayer,
+    Zoomed,
 }
 #[derive(PartialEq, Clone, Copy)]
 enum MemoryDifficulty {
@@ -163,6 +167,7 @@ enum PickerKind {
     ExportSave,
     ImportSave,
     Font,
+    CompareFriend,
 }
 struct App {
     data: GameData,
@@ -195,6 +200,17 @@ struct App {
     guesser_round: u32,
     guesser_score: u64,
     guesser_finished: bool,
+    wl_mode: v15::WlQuizMode,
+    wl_ore: usize,
+    wl_choices: Vec<String>,
+    wl_picked: Option<usize>,
+    wl_streak: u64,
+    zoom_mode: v15::ZoomQuizMode,
+    zoom_ore: usize,
+    zoom_choices: Vec<String>,
+    zoom_picked: Option<usize>,
+    zoom_streak: u64,
+    zoom_uv: [f32; 2],
     confirm_records: bool,
     erase_all_step: u8,
     logo_texture: Option<egui::TextureHandle>,
@@ -257,6 +273,27 @@ struct App {
     discord_show_token: bool,
     discord_next_sync: Instant,
     drop_search: String,
+    tracker_tab: v15::TrackerTab,
+    tracker_world: String,
+    tracker_tier: String,
+    tracker_variant: String,
+    tracker_sort: String,
+    analytics_weekly: bool,
+    session_started: Option<Instant>,
+    session_started_at: String,
+    session_start_blocks: u64,
+    session_start_blocks_input: String,
+    session_end_blocks_input: String,
+    session_note_input: String,
+    session_start_drop_count: usize,
+    overlay_mode: bool,
+    friend_compare_open: bool,
+    friend_code_input: String,
+    friend_name: String,
+    friend_completed: HashSet<String>,
+    friend_loaded: bool,
+    friend_status: String,
+    friend_tab: v15::CompareTab,
     backup_status: String,
     update_tx: Sender<updater::UpdateEvent>,
     update_rx: Receiver<updater::UpdateEvent>,
@@ -1398,6 +1435,17 @@ impl App {
             guesser_round: 1,
             guesser_score: 0,
             guesser_finished: false,
+            wl_mode: v15::WlQuizMode::World,
+            wl_ore: 0,
+            wl_choices: Vec::new(),
+            wl_picked: None,
+            wl_streak: 0,
+            zoom_mode: v15::ZoomQuizMode::Zoomed,
+            zoom_ore: 0,
+            zoom_choices: Vec::new(),
+            zoom_picked: None,
+            zoom_streak: 0,
+            zoom_uv: [0.3, 0.3],
             confirm_records: false,
             erase_all_step: 0,
             logo_texture,
@@ -1450,6 +1498,27 @@ impl App {
             discord_show_token: false,
             discord_next_sync: Instant::now(),
             drop_search: String::new(),
+            tracker_tab: v15::TrackerTab::Feed,
+            tracker_world: "All".into(),
+            tracker_tier: "All".into(),
+            tracker_variant: "All".into(),
+            tracker_sort: "Newest".into(),
+            analytics_weekly: false,
+            session_started: None,
+            session_started_at: String::new(),
+            session_start_blocks: 0,
+            session_start_blocks_input: String::new(),
+            session_end_blocks_input: String::new(),
+            session_note_input: String::new(),
+            session_start_drop_count: 0,
+            overlay_mode: false,
+            friend_compare_open: false,
+            friend_code_input: String::new(),
+            friend_name: String::new(),
+            friend_completed: HashSet::new(),
+            friend_loaded: false,
+            friend_status: String::new(),
+            friend_tab: v15::CompareTab::OnlyMe,
             backup_status: String::new(),
             update_tx,
             update_rx,
@@ -2105,6 +2174,9 @@ impl App {
                         theme::apply_font(ctx, &self.save.app_font);
                         self.persist();
                     }
+                    PickerKind::CompareFriend => {
+                        self.load_friend_from_file(Path::new(&path));
+                    }
                 }
             }
         }
@@ -2214,6 +2286,17 @@ impl App {
             "Choose a font file (.ttf / .otf)",
             "Font Files | *.ttf *.otf",
             "*.ttf *.otf|Font Files",
+            false,
+            None,
+        );
+    }
+    fn open_compare_friend_picker(&mut self, ctx: &egui::Context) {
+        self.open_file_picker(
+            ctx,
+            PickerKind::CompareFriend,
+            "Choose a friend's REx Companion save (.json)",
+            "JSON Files | *.json",
+            "*.json|JSON Files",
             false,
             None,
         );
@@ -2404,7 +2487,11 @@ impl eframe::App for App {
                 });
             }
         }
-        self.ui(ctx);
+        if self.overlay_mode {
+            self.overlay_ui(ctx);
+        } else {
+            self.ui(ctx);
+        }
     }
 }
 

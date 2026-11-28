@@ -248,6 +248,23 @@ impl App {
                         self.page = Page::Profile;
                         self.note.clear();
                     }
+                    ui.add_space(6.0);
+                    let overlay_btn = egui::Button::new(
+                        RichText::new("◱  Overlay Mode")
+                            .size(12.5)
+                            .color(t::text()),
+                    )
+                    .min_size(egui::vec2(ui.available_width(), 30.0))
+                    .fill(t::raised())
+                    .stroke(Stroke::new(1.0_f32, t::border()))
+                    .corner_radius(CornerRadius::same(7));
+                    if ui
+                        .add(overlay_btn)
+                        .on_hover_text("Compact always-on-top HUD over Roblox")
+                        .clicked()
+                    {
+                        self.toggle_overlay_mode(ctx, true);
+                    }
                 });
             });
         egui::CentralPanel::default()
@@ -266,6 +283,7 @@ impl App {
                 Page::Settings => self.settings(ui),
             });
         self.modals(ctx);
+        self.friend_compare_modal(ctx);
     }
 
     fn modals(&mut self, ctx: &egui::Context) {
@@ -973,7 +991,17 @@ impl App {
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     t::section(ui, "Release Logs");
-                    let logs: [(&str, &[&str]); 6] = [
+                    let logs: [(&str, &[&str]); 7] = [
+                        (
+                            "v1.5.0",
+                            &[
+                                "Tracker Analytics & Luck Meter: Daily/Weekly drop timeline charts, Rarity Tier & World breakdowns, and Blocks Mined Luck Meter.",
+                                "Advanced Tracker Filters (World, Rarity Tier, Variant & Newest/Rarest sort) + Farm Session Timer with history.",
+                                "Compact Always-On-Top Overlay Mode over Roblox (Latest Drop, Hunting Targets & active Farm Session).",
+                                "2 new Minigames: Guess the World / Layer (Endless Streak) & Zoomed / Silhouette Block Quiz.",
+                                "Friend Profile Comparison: share a compact REX1 code or import a friend's .json save to compare collections.",
+                            ],
+                        ),
                         (
                             "v1.4.2",
                             &[
@@ -2469,15 +2497,19 @@ impl App {
                 }
             });
         }
-        ui.add_space(12.0);
-
+        ui.add_space(10.0);
         ui.horizontal_wrapped(|ui| {
-            search_field(
+            t::segmented(
                 ui,
-                &mut self.drop_search,
-                "Search drops (ore, world, event, loadout)…",
+                &mut self.tracker_tab,
+                &[
+                    (v15::TrackerTab::Feed, "Drops Feed"),
+                    (v15::TrackerTab::Analytics, "Analytics & Luck"),
+                    (v15::TrackerTab::Sessions, "Farm Sessions"),
+                ],
             );
             if self.discord_configured() {
+                ui.add_space(8.0);
                 let ctx = ui.ctx().clone();
                 if ui
                     .add_enabled(
@@ -2504,6 +2536,46 @@ impl App {
         });
         ui.add_space(10.0);
 
+        match self.tracker_tab {
+            v15::TrackerTab::Analytics => {
+                self.tracker_analytics(ui);
+                return;
+            }
+            v15::TrackerTab::Sessions => {
+                self.tracker_sessions(ui);
+                return;
+            }
+            v15::TrackerTab::Feed => {}
+        }
+
+        let world_list = worlds(&self.data);
+        let tier_list = tier_names(&self.data);
+        let variant_opts = vec!["Normal".into(), "Ionized".into(), "Spectral".into()];
+        ui.horizontal_wrapped(|ui| {
+            search_field(
+                ui,
+                &mut self.drop_search,
+                "Search drops (ore, world, event, loadout)…",
+            );
+            filter_combo(ui, "trk-world", "World", &mut self.tracker_world, &world_list);
+            filter_combo(ui, "trk-tier", "Tier", &mut self.tracker_tier, &tier_list);
+            filter_combo(
+                ui,
+                "trk-var",
+                "Variant",
+                &mut self.tracker_variant,
+                &variant_opts,
+            );
+            egui::ComboBox::from_id_salt("trk-sort")
+                .selected_text(format!("Sort · {}", self.tracker_sort))
+                .width(135.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.tracker_sort, "Newest".into(), "Newest");
+                    ui.selectable_value(&mut self.tracker_sort, "Rarest".into(), "Rarest");
+                });
+        });
+        ui.add_space(10.0);
+
         if self.save.discord_drops.is_empty() {
             t::card().show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -2525,12 +2597,24 @@ impl App {
             .collect();
 
         let dq = self.drop_search.trim().to_lowercase();
-        let filtered: Vec<&discord::DiscordDrop> = self
+        let mut filtered: Vec<&discord::DiscordDrop> = self
             .save
             .discord_drops
             .iter()
             .filter(|d| {
-                dq.is_empty()
+                let tier = ore_tiers
+                    .get(&d.ore_key)
+                    .map(String::as_str)
+                    .unwrap_or("");
+                let world_ok = self.tracker_world == "All" || d.world == self.tracker_world;
+                let tier_ok = self.tracker_tier == "All" || tier == self.tracker_tier;
+                let var_ok = match self.tracker_variant.as_str() {
+                    "Normal" => d.variant == discord::Variant::Normal,
+                    "Ionized" => d.variant == discord::Variant::Ionized,
+                    "Spectral" => d.variant == discord::Variant::Spectral,
+                    _ => true,
+                };
+                let search_ok = dq.is_empty()
                     || format!(
                         "{} {} {} {} {}",
                         d.ore_name,
@@ -2540,14 +2624,18 @@ impl App {
                         d.loadout
                     )
                     .to_lowercase()
-                    .contains(&dq)
+                    .contains(&dq);
+                world_ok && tier_ok && var_ok && search_ok
             })
             .collect();
+        if self.tracker_sort == "Rarest" {
+            filtered.sort_by(|a, b| b.rarity_value.total_cmp(&a.rarity_value));
+        }
 
         if filtered.is_empty() {
             t::card().show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("No drops match your search.").color(t::muted()));
+                ui.label(RichText::new("No drops match your filters.").color(t::muted()));
             });
             return;
         }
@@ -2993,6 +3081,9 @@ impl App {
                                 if t::primary_button(ui, "Share Card").clicked() {
                                     self.share_card_open = true;
                                     self.share_feedback.clear();
+                                }
+                                if ui.button("Compare").clicked() {
+                                    self.friend_compare_open = true;
                                 }
                             });
                         });
@@ -3502,6 +3593,8 @@ impl App {
                     (MiniGame::Higher, "Higher or Lower"),
                     (MiniGame::Memory, "Memory Match"),
                     (MiniGame::Guesser, "Rarity Guesser"),
+                    (MiniGame::WorldLayer, "World / Layer"),
+                    (MiniGame::Zoomed, "Zoomed Quiz"),
                 ],
             );
         });
@@ -3510,6 +3603,8 @@ impl App {
             MiniGame::Higher => self.higher_game(ui),
             MiniGame::Memory => self.memory_game(ui),
             MiniGame::Guesser => self.guesser_game(ui),
+            MiniGame::WorldLayer => self.world_layer_quiz(ui),
+            MiniGame::Zoomed => self.zoomed_quiz(ui),
         }
     }
 
