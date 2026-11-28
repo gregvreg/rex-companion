@@ -284,18 +284,26 @@ impl App {
     pub(super) fn compute_community_titles(&self) -> Vec<CommunityTitle> {
         let (done, total) = progress(&self.data.ores, &self.save.completed, None, None);
         let globals = self.count_globals();
-        let has_zenith = self.save.discord_drops.iter().any(|d| {
-            self.data
-                .ores
+        let zenith_keys: HashSet<String> = self
+            .data
+            .ores
+            .iter()
+            .filter(|o| {
+                o.tier
+                    .trim()
+                    .trim_end_matches(" ores")
+                    .trim_end_matches(" ore")
+                    .trim()
+                    .eq_ignore_ascii_case("zenith")
+            })
+            .map(|o| completion_key(&o.world, &o.name))
+            .collect();
+        let has_zenith = zenith_keys.iter().any(|k| self.save.completed.contains(k))
+            || self
+                .save
+                .discord_drops
                 .iter()
-                .find(|o| completion_key(&o.world, &o.name) == d.ore_key)
-                .is_some_and(|o| {
-                    matches!(
-                        o.tier.trim().to_ascii_lowercase().as_str(),
-                        "zenith" | "imaginary" | "otherworldly"
-                    )
-                })
-        });
+                .any(|d| zenith_keys.contains(&d.ore_key));
         let bomb_best = self
             .save
             .records
@@ -336,7 +344,7 @@ impl App {
             CommunityTitle {
                 id: "zenith_seeker",
                 label: "✨ Zenith Seeker",
-                requirement: "Pull an Otherworldly, Imaginary, or Zenith drop",
+                requirement: "Own or pull a Zenith-tier block",
                 color: Color32::from_rgb(56, 255, 25),
                 unlocked: has_zenith,
             },
@@ -399,85 +407,105 @@ impl App {
     pub(super) fn profile_titles_section(&mut self, ui: &mut Ui) {
         let titles = self.compute_community_titles();
         let unlocked_cnt = titles.iter().filter(|t_def| t_def.unlocked).count();
-        t::card().inner_margin(Margin::same(14)).show(ui, |ui| {
+        let equipped_lbl = self.active_title_display();
+        let header_text = if equipped_lbl.is_empty() {
+            format!("🎖 Community Titles ({unlocked_cnt} / {})", titles.len())
+        } else {
+            format!(
+                "🎖 Community Titles ({unlocked_cnt} / {})  ·  Equipped: {equipped_lbl}",
+                titles.len()
+            )
+        };
+        t::card().inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            t::section(
-                ui,
-                &format!("🎖 Community Titles ({unlocked_cnt} / {})", titles.len()),
-            );
-            let avail_w = ui.available_width().max(180.0);
-            let (cols, col_w) = pages::grid(avail_w, 210.0, 8.0);
-            let inner_w = (col_w - 22.0).max(120.0);
-            for row in titles.chunks(cols) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                    for td in row {
-                        let selected = self.save.active_title == td.id && td.unlocked;
-                        let resp = Frame::new()
-                            .fill(if selected {
-                                td.color.gamma_multiply(0.18)
-                            } else if td.unlocked {
-                                t::raised()
-                            } else {
-                                t::sunken()
-                            })
-                            .stroke(Stroke::new(
-                                if selected { 1.6_f32 } else { 1.0_f32 },
-                                if selected {
-                                    td.color
-                                } else if td.unlocked {
-                                    td.color.gamma_multiply(0.45)
-                                } else {
-                                    t::border()
-                                },
-                            ))
-                            .corner_radius(CornerRadius::same(8))
-                            .inner_margin(Margin::symmetric(10, 7))
-                            .show(ui, |ui| {
-                                ui.set_width(inner_w);
-                                ui.vertical(|ui| {
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(td.label)
-                                                .size(12.5)
-                                                .strong()
-                                                .color(if td.unlocked { td.color } else { t::faint() }),
-                                        )
-                                        .truncate(),
-                                    );
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(if selected {
-                                                "✔ Equipped"
-                                            } else if td.unlocked {
-                                                "Click to equip"
-                                            } else {
-                                                td.requirement
-                                            })
-                                            .size(10.5)
-                                            .color(t::muted()),
-                                        )
-                                        .truncate(),
-                                    );
-                                });
-                            })
-                            .response
-                            .interact(Sense::click());
-                        if td.unlocked {
-                            if resp
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked()
-                            {
-                                self.save.active_title = td.id.to_owned();
-                                self.persist();
-                            }
-                        } else {
-                            resp.on_hover_text(td.requirement);
-                        }
-                    }
-                });
+            egui::CollapsingHeader::new(
+                RichText::new(header_text)
+                    .size(14.0)
+                    .strong()
+                    .color(t::text()),
+            )
+            .id_salt("profile-titles-collapse")
+            .default_open(false)
+            .show(ui, |ui| {
                 ui.add_space(6.0);
-            }
+                let avail_w = ui.available_width().max(180.0);
+                let (cols, col_w) = pages::grid(avail_w, 210.0, 8.0);
+                let inner_w = (col_w - 22.0).max(120.0);
+                for row in titles.chunks(cols) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                        for td in row {
+                            let selected = self.save.active_title == td.id && td.unlocked;
+                            let resp = Frame::new()
+                                .fill(if selected {
+                                    td.color.gamma_multiply(0.18)
+                                } else if td.unlocked {
+                                    t::raised()
+                                } else {
+                                    t::sunken()
+                                })
+                                .stroke(Stroke::new(
+                                    if selected { 1.6_f32 } else { 1.0_f32 },
+                                    if selected {
+                                        td.color
+                                    } else if td.unlocked {
+                                        td.color.gamma_multiply(0.45)
+                                    } else {
+                                        t::border()
+                                    },
+                                ))
+                                .corner_radius(CornerRadius::same(8))
+                                .inner_margin(Margin::symmetric(10, 7))
+                                .show(ui, |ui| {
+                                    ui.set_width(inner_w);
+                                    ui.vertical(|ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(td.label)
+                                                    .size(12.5)
+                                                    .strong()
+                                                    .color(if td.unlocked {
+                                                        td.color
+                                                    } else {
+                                                        t::faint()
+                                                    }),
+                                            )
+                                            .truncate(),
+                                        );
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(if selected {
+                                                    "✔ Equipped"
+                                                } else if td.unlocked {
+                                                    "Click to equip"
+                                                } else {
+                                                    td.requirement
+                                                })
+                                                .size(10.5)
+                                                .color(t::muted()),
+                                            )
+                                            .truncate(),
+                                        );
+                                    });
+                                })
+                                .response
+                                .interact(Sense::click());
+                            if td.unlocked {
+                                if resp
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    self.save.active_title = td.id.to_owned();
+                                    self.persist();
+                                }
+                            } else {
+                                resp.on_hover_text(td.requirement);
+                            }
+                        }
+                    });
+                    ui.add_space(6.0);
+                }
+            });
         });
     }
 
@@ -508,12 +536,19 @@ impl App {
     }
 
     pub(super) fn profile_goals_section(&mut self, ui: &mut Ui) {
-        t::card().inner_margin(Margin::same(14)).show(ui, |ui| {
+        let count = self.save.custom_goals.len();
+        t::card().inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            t::section(
-                ui,
-                &format!("🎯 Custom Goals & Challenges ({})", self.save.custom_goals.len()),
-            );
+            egui::CollapsingHeader::new(
+                RichText::new(format!("🎯 Custom Goals & Challenges ({count})"))
+                    .size(14.0)
+                    .strong()
+                    .color(t::text()),
+            )
+            .id_salt("profile-goals-collapse")
+            .default_open(count > 0)
+            .show(ui, |ui| {
+            ui.add_space(6.0);
 
             // Quick goal builder
             ui.horizontal_wrapped(|ui| {
@@ -679,6 +714,7 @@ impl App {
                     self.persist();
                 }
             }
+            });
         });
     }
 

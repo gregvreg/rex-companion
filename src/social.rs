@@ -1628,6 +1628,7 @@ impl App {
         }
 
         let card_w = ui.available_width().min(660.0);
+        let rx_index = self.build_reaction_index();
         let mut react_click: Option<(String, String, bool)> = None;
         ScrollArea::vertical()
             .id_salt("social-group-drops")
@@ -1702,7 +1703,7 @@ impl App {
                                     }
                                     ui.label(RichText::new(meta).size(11.5).color(t::muted()));
                                     ui.add_space(4.0);
-                                    if let Some(ev) = self.paint_reaction_bar(ui, &d.id) {
+                                    if let Some(ev) = self.paint_reaction_bar(ui, &d.id, &rx_index) {
                                         react_click = Some(ev);
                                     }
                                 });
@@ -1801,6 +1802,7 @@ impl App {
         }
 
         let card_w = ui.available_width().min(720.0);
+        let rx_index = self.build_reaction_index();
         let mut react_click: Option<(String, String, bool)> = None;
         ScrollArea::vertical()
             .id_salt("social-global-track")
@@ -1950,7 +1952,7 @@ impl App {
                                         ui.end_row();
                                     });
                                 ui.add_space(6.0);
-                                if let Some(ev) = self.paint_reaction_bar(ui, &d.id) {
+                                if let Some(ev) = self.paint_reaction_bar(ui, &d.id, &rx_index) {
                                     react_click = Some(ev);
                                 }
                             });
@@ -1974,22 +1976,31 @@ impl App {
         }
     }
 
-    fn paint_reaction_bar(&self, ui: &mut Ui, drop_id: &str) -> Option<(String, String, bool)> {
+    fn build_reaction_index(&self) -> HashMap<(&str, &str), (usize, bool)> {
+        let mut map: HashMap<(&str, &str), (usize, bool)> =
+            HashMap::with_capacity(self.cloud_reactions.len());
+        for r in &self.cloud_reactions {
+            let entry = map.entry((r.drop_id.as_str(), r.emoji.as_str())).or_insert((0, false));
+            entry.0 += 1;
+            if r.user_id == self.save.cloud_user_id {
+                entry.1 = true;
+            }
+        }
+        map
+    }
+
+    fn paint_reaction_bar(
+        &self,
+        ui: &mut Ui,
+        drop_id: &str,
+        rx_index: &HashMap<(&str, &str), (usize, bool)>,
+    ) -> Option<(String, String, bool)> {
         const EMOJIS: &[&str] = &["🔥", "💀", "🍀", "👑"];
         let mut clicked: Option<(String, String, bool)> = None;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
             for &em in EMOJIS {
-                let mut count = 0usize;
-                let mut mine = false;
-                for r in &self.cloud_reactions {
-                    if r.drop_id == drop_id && r.emoji == em {
-                        count += 1;
-                        if r.user_id == self.save.cloud_user_id {
-                            mine = true;
-                        }
-                    }
-                }
+                let (count, mine) = rx_index.get(&(drop_id, em)).copied().unwrap_or((0, false));
                 let lbl = if count > 0 {
                     format!("{em} {count}")
                 } else {

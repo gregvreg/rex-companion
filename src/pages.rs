@@ -977,7 +977,16 @@ impl App {
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     t::section(ui, "Release Logs");
-                    let logs: [(&str, &[&str]); 15] = [
+                    let logs: [(&str, &[&str]); 16] = [
+                        (
+                            "v2.2.1",
+                            &[
+                                "Minigame fixes: added ⏹ Quit & ↻ Restart buttons to Layer Bomb Solo and clean reset when switching Classic / Hardcore / Tier Bomb rules.",
+                                "Collapsible menus across pages: Community Titles, Custom Goals, Layer Bomb Match History, and Older Release Logs now fold cleanly to reduce visual clutter.",
+                                "Fixed Zenith Seeker title so it strictly requires owning or pulling a Zenith-tier block (no longer triggered by Otherworldly/Imaginary).",
+                                "Performance optimizations: O(1) reaction lookup index on Global Track & Group Tracker and O(N) Zenith title lookup.",
+                            ],
+                        ),
                         (
                             "v2.2.0",
                             &[
@@ -1103,18 +1112,41 @@ impl App {
                             ],
                         ),
                     ];
-                    for (idx, (ver, items)) in logs.iter().enumerate() {
-                        if idx > 0 {
-                            ui.add_space(8.0);
-                        }
-                        ui.label(RichText::new(*ver).size(13.5).strong().color(t::accent()));
-                        for line in *items {
+                    let render_log = |ui: &mut Ui, ver: &str, items: &[&str]| {
+                        ui.label(RichText::new(ver).size(13.5).strong().color(t::accent()));
+                        for line in items {
                             ui.label(
                                 RichText::new(format!("•  {line}"))
                                     .size(12.0)
                                     .color(t::muted()),
                             );
                         }
+                    };
+                    for (idx, (ver, items)) in logs.iter().take(2).enumerate() {
+                        if idx > 0 {
+                            ui.add_space(8.0);
+                        }
+                        render_log(ui, ver, items);
+                    }
+                    if logs.len() > 2 {
+                        ui.add_space(8.0);
+                        egui::CollapsingHeader::new(
+                            RichText::new(format!("📜 Older Releases ({} versions)", logs.len() - 2))
+                                .size(12.5)
+                                .strong()
+                                .color(t::muted()),
+                        )
+                        .id_salt("home-older-releases")
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            ui.add_space(4.0);
+                            for (idx, (ver, items)) in logs.iter().skip(2).enumerate() {
+                                if idx > 0 {
+                                    ui.add_space(8.0);
+                                }
+                                render_log(ui, ver, items);
+                            }
+                        });
                     }
                 });
 

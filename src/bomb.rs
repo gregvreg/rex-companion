@@ -371,6 +371,7 @@ impl App {
         }
 
         let prev_mode = self.bomb_mode;
+        let prev_rules = self.bomb_rules;
         ui.horizontal_wrapped(|ui| {
             t::segmented(
                 ui,
@@ -399,6 +400,12 @@ impl App {
             }
         });
         if self.bomb_mode != prev_mode {
+            self.bomb_feedback.clear();
+            self.bomb_input.clear();
+        }
+        if self.bomb_rules != prev_rules && self.bomb_mode == BombMode::Solo {
+            self.bomb_solo_active = false;
+            self.bomb_solo_over = false;
             self.bomb_feedback.clear();
             self.bomb_input.clear();
         }
@@ -481,22 +488,35 @@ impl App {
                 ui.set_max_width(max_w);
                 t::card().inner_margin(Margin::same(18)).show(ui, |ui| {
                     ui.set_width((max_w - 38.0).max(220.0));
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new(format!("Lives:  {}", hearts_str(self.bomb_solo_lives)))
                                 .size(15.0)
                                 .strong()
                                 .color(t::danger()),
                         );
+                        ui.add_space(10.0);
+                        ui.label(
+                            RichText::new(format!("Score:  {}", self.bomb_solo_score))
+                                .size(15.0)
+                                .strong()
+                                .color(t::accent()),
+                        );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(format!("Score:  {}", self.bomb_solo_score))
-                                    .size(15.0)
-                                    .strong()
-                                    .color(t::accent()),
-                            );
+                            if t::danger_button(ui, "⏹ Quit").clicked() {
+                                self.bomb_solo_active = false;
+                                self.bomb_solo_over = false;
+                                self.bomb_input.clear();
+                                self.bomb_feedback.clear();
+                            }
+                            if ui.button("↻ Restart").clicked() {
+                                self.start_solo_bomb();
+                            }
                         });
                     });
+                    if !self.bomb_solo_active && !self.bomb_solo_over {
+                        return;
+                    }
 
                     ui.add_space(10.0);
                     paint_bomb_timer(
@@ -518,9 +538,17 @@ impl App {
                                     .color(t::danger()),
                             );
                             ui.add_space(10.0);
-                            if t::primary_button(ui, "Play Again").clicked() {
-                                self.start_solo_bomb();
-                            }
+                            ui.horizontal(|ui| {
+                                if t::primary_button(ui, "Play Again").clicked() {
+                                    self.start_solo_bomb();
+                                }
+                                if ui.button("Back to Menu").clicked() {
+                                    self.bomb_solo_active = false;
+                                    self.bomb_solo_over = false;
+                                    self.bomb_input.clear();
+                                    self.bomb_feedback.clear();
+                                }
+                            });
                         });
                     } else {
                         let mut submitted_guess: Option<String> = None;
@@ -778,34 +806,42 @@ impl App {
             });
             if !self.save.bomb_history.is_empty() {
                 ui.add_space(10.0);
-                t::card().inner_margin(Margin::same(14)).show(ui, |ui| {
+                t::card().inner_margin(Margin::same(12)).show(ui, |ui| {
                     ui.set_width((max_w - 30.0).max(240.0));
-                    t::section(
-                        ui,
-                        &format!(
-                            "📜 Recent Multiplayer Matches ({} wins)",
-                            self.save.bomb_multi_wins
-                        ),
-                    );
-                    for m in self.save.bomb_history.iter().take(6) {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(
-                                RichText::new(if m.won { "🏆 WIN" } else { "💀 LOSS" })
-                                    .size(11.5)
-                                    .strong()
-                                    .color(if m.won { t::gold() } else { t::muted() }),
-                            );
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} · {}p · Winner: @{} · My score: {}",
-                                    m.mode, m.players_count, m.winner, m.my_score
-                                ))
-                                .size(12.0)
-                                .color(t::text()),
-                            );
-                            ui.label(RichText::new(&m.date).size(11.0).color(t::faint()));
-                        });
-                    }
+                    egui::CollapsingHeader::new(
+                        RichText::new(format!(
+                            "📜 Recent Multiplayer Matches ({} wins · {} games)",
+                            self.save.bomb_multi_wins,
+                            self.save.bomb_history.len()
+                        ))
+                        .size(13.5)
+                        .strong()
+                        .color(t::text()),
+                    )
+                    .id_salt("bomb-history-collapse")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        ui.add_space(4.0);
+                        for m in self.save.bomb_history.iter().take(6) {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new(if m.won { "🏆 WIN" } else { "💀 LOSS" })
+                                        .size(11.5)
+                                        .strong()
+                                        .color(if m.won { t::gold() } else { t::muted() }),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} · {}p · Winner: @{} · My score: {}",
+                                        m.mode, m.players_count, m.winner, m.my_score
+                                    ))
+                                    .size(12.0)
+                                    .color(t::text()),
+                                );
+                                ui.label(RichText::new(&m.date).size(11.0).color(t::faint()));
+                            });
+                        }
+                    });
                 });
             }
             return;
