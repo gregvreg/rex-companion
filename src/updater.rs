@@ -139,6 +139,13 @@ pub fn spawn_install(info: ReleaseInfo, tx: Sender<UpdateEvent>, ctx: eframe::eg
 }
 
 fn fetch_latest_release() -> Result<GhRelease, String> {
+    match fetch_latest_release_api() {
+        Ok(rel) => Ok(rel),
+        Err(api_err) => fetch_latest_release_redirect().map_err(|_| api_err),
+    }
+}
+
+fn fetch_latest_release_api() -> Result<GhRelease, String> {
     let mut cmd = Command::new(curl_bin());
     no_window(&mut cmd);
     let output = cmd
@@ -170,6 +177,69 @@ fn fetch_latest_release() -> Result<GhRelease, String> {
         });
     }
     serde_json::from_slice(&output.stdout).map_err(|e| format!("Invalid GitHub JSON: {e}"))
+}
+
+/// Rate-limit-free fallback: resolve the `github.com/.../releases/latest` redirect
+/// to discover the latest tag and construct the deterministic release asset URLs.
+fn fetch_latest_release_redirect() -> Result<GhRelease, String> {
+    const LATEST_WEB: &str = "https://github.com/gregvreg/rex-companion/releases/latest";
+    let mut cmd = Command::new(curl_bin());
+    no_window(&mut cmd);
+    let output = cmd
+        .args([
+            "-sS",
+            "-I",
+            "-L",
+            "--proto",
+            "=https",
+            "--max-time",
+            "15",
+            "--connect-timeout",
+            "5",
+            "-A",
+            "REx-Companion-Updater",
+            "-o",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+            "-w",
+            "%{url_effective}",
+            LATEST_WEB,
+        ])
+        .output()
+        .map_err(|e| format!("curl unavailable: {e}"))?;
+    if !output.status.success() {
+        return Err("Failed to resolve latest GitHub release.".into());
+    }
+    let final_url = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let tag = final_url
+        .rsplit("/tag/")
+        .next()
+        .filter(|t| t.starts_with('v') && !t.contains('/'))
+        .ok_or_else(|| "Could not parse latest release tag.".to_owned())?
+        .to_owned();
+
+    let base = format!("https://github.com/gregvreg/rex-companion/releases/download/{tag}");
+    let linux_name = format!("rex-companion-{tag}-linux-x86_64.tar.gz");
+    let win_exe_name = format!("rex-companion-{tag}-windows-x86_64-setup.exe");
+    let win_zip_name = format!("rex-companion-{tag}-windows-x86_64.zip");
+
+    Ok(GhRelease {
+        tag_name: tag,
+        html_url: final_url,
+        assets: vec![
+            GhAsset {
+                browser_download_url: format!("{base}/{linux_name}"),
+                name: linux_name,
+            },
+            GhAsset {
+                browser_download_url: format!("{base}/{win_exe_name}"),
+                name: win_exe_name,
+            },
+            GhAsset {
+                browser_download_url: format!("{base}/{win_zip_name}"),
+                name: win_zip_name,
+            },
+        ],
+    })
 }
 
 fn download_file(url: &str, dest: &Path) -> Result<(), String> {
