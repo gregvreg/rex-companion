@@ -74,6 +74,39 @@ pub struct GroupDrop {
     pub created_at: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct BombPlayer {
+    pub user_id: String,
+    pub username: String,
+    pub lives: u8,
+    pub score: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct BombRoomState {
+    pub players: Vec<BombPlayer>,
+    pub turn_idx: usize,
+    pub current_world: String,
+    pub current_layer: String,
+    pub used_ores: Vec<String>,
+    pub turn_deadline_ms: u64,
+    pub turn_secs: u64,
+    pub round: u32,
+    pub last_event: String,
+    pub winner: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct BombRoom {
+    pub code: String,
+    pub host_id: String,
+    pub status: String,
+    pub state_json: BombRoomState,
+}
+
 #[derive(Debug)]
 pub enum CloudEvent {
     SignedIn(AuthSession),
@@ -87,6 +120,7 @@ pub enum CloudEvent {
     FriendsLoaded(Vec<FriendEntry>),
     MessagesLoaded(Vec<ChatMessage>),
     GroupDropsLoaded(Vec<GroupDrop>),
+    BombRoomLoaded(BombRoom),
 }
 
 #[derive(Deserialize)]
@@ -908,6 +942,180 @@ pub fn spawn_fetch_group_drops(
             }
             Err(e) => {
                 let _ = tx.send(CloudEvent::Error(format!("Group Tracker failed: {e}")));
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
+pub fn spawn_delete_message(
+    mut session: AuthSession,
+    msg_id: String,
+    dm_peer: Option<String>,
+    tx: Sender<CloudEvent>,
+    ctx: eframe::egui::Context,
+) {
+    thread::spawn(move || {
+        let q = format!("/rest/v1/messages?id=eq.{}", url_encode(&msg_id));
+        match authed_json("DELETE", &q, &mut session, None, None, &tx) {
+            Ok(_) => {
+                spawn_fetch_messages(session, dm_peer, tx, ctx);
+            }
+            Err(e) => {
+                let _ = tx.send(CloudEvent::Error(format!("Delete failed: {e}")));
+                ctx.request_repaint();
+            }
+        }
+    });
+}
+
+pub fn spawn_create_bomb_room(
+    mut session: AuthSession,
+    room: BombRoom,
+    tx: Sender<CloudEvent>,
+    ctx: eframe::egui::Context,
+) {
+    thread::spawn(move || {
+        ensure_own_profile(&mut session, &tx);
+        let payload = json!({
+            "code": room.code,
+            "host_id": session.user_id,
+            "status": room.status,
+            "state_json": room.state_json,
+        });
+        match authed_json(
+            "POST",
+            "/rest/v1/bomb_rooms",
+            &mut session,
+            Some("resolution=merge-duplicates"),
+            Some(&payload),
+            &tx,
+        ) {
+            Ok(_) => {
+                let _ = tx.send(CloudEvent::Status(format!(
+                    "Layer Bomb room {} created!",
+                    room.code
+                )));
+                let _ = tx.send(CloudEvent::BombRoomLoaded(room));
+            }
+            Err(e) => {
+                let _ = tx.send(CloudEvent::Error(format!("Create room failed: {e}")));
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
+pub fn spawn_join_bomb_room(
+    mut session: AuthSession,
+    code: String,
+    tx: Sender<CloudEvent>,
+    ctx: eframe::egui::Context,
+) {
+    thread::spawn(move || {
+        ensure_own_profile(&mut session, &tx);
+        let clean = code.trim().to_uppercase();
+        let q = format!(
+            "/rest/v1/bomb_rooms?code=eq.{}&select=code,host_id,status,state_json",
+            url_encode(&clean)
+        );
+        match authed_json("GET", &q, &mut session, None, None, &tx) {
+            Ok(val) => {
+                let Some(mut room) = val
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .cloned()
+                    .and_then(|v| serde_json::from_value::<BombRoom>(v).ok())
+                else {
+                    let _ = tx.send(CloudEvent::Error(format!("Room {clean} not found.")));
+                    ctx.request_repaint();
+                    return;
+                };
+                if !room
+                    .state_json
+                    .players
+                    .iter()
+                    .any(|p| p.user_id == session.user_id)
+                {
+                    if room.status != "lobby" {
+                        let _ = tx.send(CloudEvent::Error(
+                            "That room is already in progress.".into(),
+                        ));
+                        ctx.request_repaint();
+                        return;
+                    }
+                    let uname = if session.username.is_empty() {
+                        "Explorer".to_owned()
+                    } else {
+                        session.username.clone()
+                    };
+                    room.state_json.players.push(BombPlayer {
+                        user_id: session.user_id.clone(),
+                        username: uname.clone(),
+                        lives: 2,
+                        score: 0,
+                    });
+                    room.state_json.last_event = format!("@{uname} joined the lobby!");
+                    let pq = format!("/rest/v1/bomb_rooms?code=eq.{}", url_encode(&clean));
+                    let patch = json!({
+                        "state_json": room.state_json,
+                    });
+                    let _ = authed_json("PATCH", &pq, &mut session, None, Some(&patch), &tx);
+                }
+                let _ = tx.send(CloudEvent::Status(format!("Joined room {}!", room.code)));
+                let _ = tx.send(CloudEvent::BombRoomLoaded(room));
+            }
+            Err(e) => {
+                let _ = tx.send(CloudEvent::Error(format!("Join failed: {e}")));
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
+pub fn spawn_fetch_bomb_room(
+    mut session: AuthSession,
+    code: String,
+    tx: Sender<CloudEvent>,
+    ctx: eframe::egui::Context,
+) {
+    thread::spawn(move || {
+        let q = format!(
+            "/rest/v1/bomb_rooms?code=eq.{}&select=code,host_id,status,state_json",
+            url_encode(&code)
+        );
+        if let Ok(val) = authed_json("GET", &q, &mut session, None, None, &tx) {
+            if let Some(room) = val
+                .as_array()
+                .and_then(|a| a.first())
+                .cloned()
+                .and_then(|v| serde_json::from_value::<BombRoom>(v).ok())
+            {
+                let _ = tx.send(CloudEvent::BombRoomLoaded(room));
+                ctx.request_repaint();
+            }
+        }
+    });
+}
+
+pub fn spawn_update_bomb_room(
+    mut session: AuthSession,
+    room: BombRoom,
+    tx: Sender<CloudEvent>,
+    ctx: eframe::egui::Context,
+) {
+    thread::spawn(move || {
+        let pq = format!("/rest/v1/bomb_rooms?code=eq.{}", url_encode(&room.code));
+        let patch = json!({
+            "status": room.status,
+            "state_json": room.state_json,
+        });
+        match authed_json("PATCH", &pq, &mut session, None, Some(&patch), &tx) {
+            Ok(_) => {
+                let _ = tx.send(CloudEvent::BombRoomLoaded(room));
+            }
+            Err(e) => {
+                let _ = tx.send(CloudEvent::Error(format!("Room sync failed: {e}")));
             }
         }
         ctx.request_repaint();

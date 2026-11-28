@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod badges;
+mod bomb;
 mod cloud;
 mod discord;
 mod icons;
@@ -135,6 +136,7 @@ enum MiniGame {
     Guesser,
     WorldLayer,
     Zoomed,
+    LayerBomb,
 }
 #[derive(PartialEq, Clone, Copy)]
 enum MemoryDifficulty {
@@ -294,7 +296,6 @@ struct App {
     session_end_blocks_input: String,
     session_note_input: String,
     session_start_drop_count: usize,
-    overlay_mode: bool,
     friend_compare_open: bool,
     friend_code_input: String,
     friend_name: String,
@@ -322,6 +323,25 @@ struct App {
     cloud_next_poll: Instant,
     cloud_view_profile: Option<cloud::CloudProfile>,
     cloud_emoji_open: bool,
+    cloud_reply_to: Option<(String, String)>,
+    cloud_ore_picker_open: bool,
+    cloud_ore_search: String,
+    bomb_mode: bomb::BombMode,
+    bomb_solo_active: bool,
+    bomb_solo_over: bool,
+    bomb_solo_lives: u8,
+    bomb_solo_score: u32,
+    bomb_solo_world: String,
+    bomb_solo_layer: String,
+    bomb_solo_used: Vec<String>,
+    bomb_solo_turn_secs: f32,
+    bomb_solo_deadline: Instant,
+    bomb_room: Option<cloud::BombRoom>,
+    bomb_join_code: String,
+    bomb_input: String,
+    bomb_feedback: String,
+    bomb_focus_input: bool,
+    bomb_next_poll: Instant,
     backup_status: String,
     update_tx: Sender<updater::UpdateEvent>,
     update_rx: Receiver<updater::UpdateEvent>,
@@ -1540,7 +1560,6 @@ impl App {
             session_end_blocks_input: String::new(),
             session_note_input: String::new(),
             session_start_drop_count: 0,
-            overlay_mode: false,
             friend_compare_open: false,
             friend_code_input: String::new(),
             friend_name: String::new(),
@@ -1568,6 +1587,25 @@ impl App {
             cloud_next_poll: Instant::now(),
             cloud_view_profile: None,
             cloud_emoji_open: false,
+            cloud_reply_to: None,
+            cloud_ore_picker_open: false,
+            cloud_ore_search: String::new(),
+            bomb_mode: bomb::BombMode::Solo,
+            bomb_solo_active: false,
+            bomb_solo_over: false,
+            bomb_solo_lives: 2,
+            bomb_solo_score: 0,
+            bomb_solo_world: String::new(),
+            bomb_solo_layer: String::new(),
+            bomb_solo_used: Vec::new(),
+            bomb_solo_turn_secs: 12.0,
+            bomb_solo_deadline: Instant::now(),
+            bomb_room: None,
+            bomb_join_code: String::new(),
+            bomb_input: String::new(),
+            bomb_feedback: String::new(),
+            bomb_focus_input: false,
+            bomb_next_poll: Instant::now(),
             backup_status: String::new(),
             update_tx,
             update_rx,
@@ -2537,11 +2575,7 @@ impl eframe::App for App {
                 });
             }
         }
-        if self.overlay_mode {
-            self.overlay_ui(ctx);
-        } else {
-            self.ui(ctx);
-        }
+        self.ui(ctx);
     }
 }
 

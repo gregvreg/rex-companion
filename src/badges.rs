@@ -290,20 +290,58 @@ fn monogram(name: &str) -> String {
         .unwrap_or_else(|| "?".to_owned())
 }
 
-/// Draws a polished crystalline/medallion layer badge (with special styling for Cave Exclusive).
+/// Draws a unique thematic medallion badge tailored to each Layer type & World palette.
 pub fn paint_layer_badge(ui: &Ui, rect: Rect, world: &str, layer: &str, unlocked: bool) {
     let p = ui.painter();
     let c = rect.center();
     let r = rect.width().min(rect.height()) * 0.47;
-    let is_cave_excl = layer.eq_ignore_ascii_case("cave exclusive");
+    let lower = layer.to_lowercase();
+    let is_cave_excl = lower == "cave exclusive" || lower.contains("cave");
+    let is_core = lower.contains("core");
+    let is_mantle = lower.contains("mantle") || lower.contains("magma") || lower.contains("lava");
+    let is_rocc = lower == "rocc" || lower.contains("boulder") || lower.contains("granite");
+    let is_ice = lower.contains("ice")
+        || lower.contains("frost")
+        || lower.contains("snow")
+        || lower.contains("glaci");
+    let is_void = lower.contains("void")
+        || lower.contains("abyss")
+        || lower.contains("shadow")
+        || lower.contains("dark");
+    let is_stone = lower.contains("stone")
+        || lower.contains("basalt")
+        || lower.contains("slate")
+        || lower.contains("obsidian");
+
     let accent = if is_cave_excl {
-        t::lerp_color(world_accent(world), Color32::from_rgb(188, 128, 255), 0.55)
+        t::lerp_color(world_accent(world), Color32::from_rgb(196, 128, 255), 0.55)
+    } else if is_core {
+        t::lerp_color(world_accent(world), Color32::from_rgb(255, 138, 64), 0.45)
+    } else if is_ice {
+        t::lerp_color(world_accent(world), Color32::from_rgb(126, 226, 255), 0.55)
+    } else if is_void {
+        t::lerp_color(world_accent(world), Color32::from_rgb(154, 108, 255), 0.50)
     } else {
         layer_accent(world, layer)
     };
-    let highlight = t::lerp_color(accent, Color32::WHITE, 0.45);
-    let deep = t::lerp_color(accent, Color32::from_rgb(10, 12, 18), 0.55);
-    let shape_kind = if is_cave_excl { 1 } else { hash_str(layer) % 4 };
+    let highlight = t::lerp_color(accent, Color32::WHITE, 0.48);
+    let deep = t::lerp_color(accent, Color32::from_rgb(10, 12, 18), 0.58);
+
+    let shape_kind = if is_cave_excl {
+        1
+    } else if is_core {
+        4
+    } else if is_mantle {
+        2
+    } else if is_rocc {
+        3
+    } else if is_stone {
+        0
+    } else if is_ice {
+        1
+    } else {
+        (hash_str(&format!("{world}:{layer}")) % 4) as u8
+    };
 
     let poly = |rad: f32| -> Vec<Pos2> {
         match shape_kind {
@@ -321,7 +359,8 @@ pub fn paint_layer_badge(ui: &Ui, rect: Rect, world: &str, layer: &str, unlocked
                 Pos2::new(c.x, c.y + rad * 0.96),
                 Pos2::new(c.x - rad * 0.82, c.y + rad * 0.14),
             ],
-            _ => regular_polygon(c, rad, 8, std::f32::consts::FRAC_PI_8),
+            3 => regular_polygon(c, rad, 8, std::f32::consts::FRAC_PI_8),
+            _ => regular_polygon(c, rad, 12, 0.0),
         }
     };
 
@@ -330,69 +369,130 @@ pub fn paint_layer_badge(ui: &Ui, rect: Rect, world: &str, layer: &str, unlocked
         p.circle_filled(c, r * 0.92, accent.gamma_multiply(0.16));
     }
 
-    let stroke_w = (r * 0.12).clamp(1.2, 2.4);
-    p.add(egui::Shape::convex_polygon(
-        poly(r),
-        if unlocked { deep } else { t::sunken() },
-        Stroke::new(
-            stroke_w,
+    let stroke_w = (r * 0.12).clamp(1.2, 2.3);
+    if shape_kind == 4 {
+        p.circle_filled(c, r, if unlocked { deep } else { t::sunken() });
+        p.circle_stroke(
+            c,
+            r,
+            Stroke::new(stroke_w, if unlocked { highlight } else { t::border() }),
+        );
+        p.circle_filled(
+            c,
+            r * 0.76,
             if unlocked {
-                highlight
+                accent.gamma_multiply(0.90)
             } else {
-                t::border().gamma_multiply(1.2)
+                t::raised()
             },
-        ),
-    ));
-
-    // Inner beveled rim
-    p.add(egui::Shape::convex_polygon(
-        poly(r * 0.78),
-        if unlocked {
-            accent.gamma_multiply(0.92)
-        } else {
-            t::raised()
-        },
-        Stroke::new(
-            (r * 0.06).clamp(0.8, 1.4),
+        );
+    } else {
+        p.add(egui::Shape::convex_polygon(
+            poly(r),
+            if unlocked { deep } else { t::sunken() },
+            Stroke::new(
+                stroke_w,
+                if unlocked {
+                    highlight
+                } else {
+                    t::border().gamma_multiply(1.2)
+                },
+            ),
+        ));
+        p.add(egui::Shape::convex_polygon(
+            poly(r * 0.78),
             if unlocked {
-                highlight.gamma_multiply(0.65)
+                accent.gamma_multiply(0.90)
             } else {
-                Color32::TRANSPARENT
+                t::raised()
             },
-        ),
-    ));
+            Stroke::new(
+                (r * 0.06).clamp(0.7, 1.3),
+                if unlocked {
+                    highlight.gamma_multiply(0.6)
+                } else {
+                    Color32::TRANSPARENT
+                },
+            ),
+        ));
+    }
 
-    // Top-left crystal facet shine
-    if unlocked {
+    let motif_col = if unlocked {
+        Color32::WHITE.gamma_multiply(0.28)
+    } else {
+        t::faint().gamma_multiply(0.20)
+    };
+    if is_cave_excl {
+        let stalactite = vec![
+            Pos2::new(c.x - r * 0.34, c.y - r * 0.56),
+            Pos2::new(c.x + r * 0.34, c.y - r * 0.56),
+            Pos2::new(c.x, c.y + r * 0.12),
+        ];
+        p.add(egui::Shape::convex_polygon(
+            stalactite,
+            motif_col,
+            Stroke::NONE,
+        ));
+    } else if is_core {
+        p.circle_stroke(c, r * 0.50, Stroke::new((r * 0.09).clamp(0.9, 1.8), motif_col));
+        p.circle_filled(c, r * 0.24, motif_col);
+    } else if is_mantle {
+        p.line_segment(
+            [
+                Pos2::new(c.x - r * 0.44, c.y - r * 0.10),
+                Pos2::new(c.x, c.y - r * 0.42),
+            ],
+            Stroke::new((r * 0.11).clamp(1.0, 2.0), motif_col),
+        );
+        p.line_segment(
+            [
+                Pos2::new(c.x, c.y - r * 0.42),
+                Pos2::new(c.x + r * 0.44, c.y - r * 0.10),
+            ],
+            Stroke::new((r * 0.11).clamp(1.0, 2.0), motif_col),
+        );
+    } else if is_ice {
+        let s = r * 0.50;
+        p.line_segment(
+            [Pos2::new(c.x, c.y - s), Pos2::new(c.x, c.y + s)],
+            Stroke::new(1.1_f32, motif_col),
+        );
+        p.line_segment(
+            [Pos2::new(c.x - s * 0.75, c.y), Pos2::new(c.x + s * 0.75, c.y)],
+            Stroke::new(1.1_f32, motif_col),
+        );
+    } else if is_void {
+        p.circle_stroke(c, r * 0.46, Stroke::new(1.4_f32, motif_col));
+    } else if unlocked {
         let top_facet = vec![
-            Pos2::new(c.x, c.y - r * 0.70),
+            Pos2::new(c.x, c.y - r * 0.68),
             Pos2::new(c.x + r * 0.42, c.y - r * 0.18),
             Pos2::new(c.x - r * 0.42, c.y - r * 0.18),
         ];
         p.add(egui::Shape::convex_polygon(
             top_facet,
-            Color32::WHITE.gamma_multiply(0.22),
+            motif_col,
             Stroke::NONE,
         ));
     }
 
-    let glyph = if is_cave_excl {
+    let glyph = if lower == "cave exclusive" {
         "CE".to_owned()
     } else {
         monogram(layer)
     };
-    let font_size = (r * (if glyph.len() > 1 { 0.54 } else { 0.68 })).max(8.5);
+    let font_size = (r * (if glyph.len() > 1 { 0.52 } else { 0.66 })).max(8.5);
     if unlocked {
         p.text(
-            c + Vec2::new(0.0, 1.4),
+            c + Vec2::new(0.0, 1.3),
             Align2::CENTER_CENTER,
             &glyph,
             FontId::proportional(font_size),
-            Color32::from_black_alpha(110),
+            Color32::from_black_alpha(120),
         );
     }
     p.text(
-        c + Vec2::new(0.0, 0.5),
+        c + Vec2::new(0.0, 0.4),
         Align2::CENTER_CENTER,
         glyph,
         FontId::proportional(font_size),
@@ -404,14 +504,15 @@ pub fn paint_layer_badge(ui: &Ui, rect: Rect, world: &str, layer: &str, unlocked
     );
 }
 
-/// Draws a prestigious crowned world medallion badge.
+/// Draws a prestigious crowned world medallion badge with a unique emblem per World.
 pub fn paint_world_badge(ui: &Ui, rect: Rect, world: &str, unlocked: bool) {
     let p = ui.painter();
     let c = rect.center();
     let r = rect.width().min(rect.height()) * 0.47;
+    let lower = world.to_lowercase();
     let accent = world_accent(world);
-    let highlight = t::lerp_color(accent, Color32::WHITE, 0.45);
-    let deep = t::lerp_color(accent, Color32::from_rgb(10, 12, 18), 0.55);
+    let highlight = t::lerp_color(accent, Color32::WHITE, 0.48);
+    let deep = t::lerp_color(accent, Color32::from_rgb(10, 12, 18), 0.56);
     let gold = Color32::from_rgb(248, 206, 88);
     let gold_hi = Color32::from_rgb(255, 240, 178);
     let rim_col = if unlocked { gold } else { t::border() };
@@ -421,11 +522,25 @@ pub fn paint_world_badge(ui: &Ui, rect: Rect, world: &str, unlocked: bool) {
         p.circle_filled(c, r * 1.00, accent.gamma_multiply(0.18));
     }
 
-    // 8-point starburst behind medallion
-    let rays = star_points(c, r * 1.04, r * 0.78, 8, -std::f32::consts::FRAC_PI_2);
-    for i in 0..8 {
+    let ray_count = if lower.contains("solar") || lower.contains("sun") || lower.contains("inferno")
+    {
+        12
+    } else if lower.contains("frost") || lower.contains("ice") || lower.contains("glaci") {
+        6
+    } else if lower.contains("luna") || lower.contains("moon") {
+        5
+    } else {
+        match hash_str(world) % 3 {
+            0 => 8,
+            1 => 6,
+            _ => 10,
+        }
+    };
+    let rays = star_points(c, r * 1.04, r * 0.78, ray_count, -std::f32::consts::FRAC_PI_2);
+    let total_pts = ray_count * 2;
+    for i in 0..ray_count {
         let a = rays[i * 2];
-        let prev = rays[(i * 2 + 15) % 16];
+        let prev = rays[(i * 2 + total_pts - 1) % total_pts];
         let next = rays[i * 2 + 1];
         p.add(egui::Shape::convex_polygon(
             vec![prev, a, next, c],
@@ -433,19 +548,18 @@ pub fn paint_world_badge(ui: &Ui, rect: Rect, world: &str, unlocked: bool) {
                 if i % 2 == 0 {
                     gold.gamma_multiply(0.88)
                 } else {
-                    t::lerp_color(gold, accent, 0.35).gamma_multiply(0.75)
+                    t::lerp_color(gold, accent, 0.38).gamma_multiply(0.76)
                 }
             } else {
                 t::raised()
             },
             Stroke::new(
-                (r * 0.045).clamp(0.7, 1.4),
+                (r * 0.042).clamp(0.7, 1.3),
                 if unlocked { gold_hi } else { t::border() },
             ),
         ));
     }
 
-    // Outer metallic ring
     p.circle_filled(c, r * 0.80, if unlocked { deep } else { t::raised() });
     p.circle_stroke(
         c,
@@ -460,23 +574,48 @@ pub fn paint_world_badge(ui: &Ui, rect: Rect, world: &str, unlocked: bool) {
         );
     }
 
-    // Inner gemstone core
     p.circle_filled(
         c,
         r * 0.64,
-        if unlocked {
-            accent
-        } else {
-            t::sunken()
-        },
+        if unlocked { accent } else { t::sunken() },
     );
-    if unlocked {
-        // Upper glossy highlight arc
+
+    let wm = if unlocked {
+        Color32::WHITE.gamma_multiply(0.24)
+    } else {
+        t::faint().gamma_multiply(0.18)
+    };
+    if lower.contains("luna") || lower.contains("moon") {
+        p.circle_filled(c + Vec2::new(-r * 0.06, 0.0), r * 0.38, wm);
+        p.circle_filled(
+            c + Vec2::new(r * 0.12, -r * 0.06),
+            r * 0.30,
+            if unlocked { accent } else { t::sunken() },
+        );
+    } else if lower.contains("frost") || lower.contains("ice") || lower.contains("glaci") {
+        for k in 0..3 {
+            let ang = (k as f32) * std::f32::consts::PI / 3.0;
+            let dx = ang.cos() * r * 0.46;
+            let dy = ang.sin() * r * 0.46;
+            p.line_segment(
+                [Pos2::new(c.x - dx, c.y - dy), Pos2::new(c.x + dx, c.y + dy)],
+                Stroke::new((r * 0.07).clamp(1.0, 1.8), wm),
+            );
+        }
+    } else if lower.contains("earth") || lower.contains("terra") || lower.contains("overworld") {
+        let peak = vec![
+            Pos2::new(c.x - r * 0.44, c.y + r * 0.28),
+            Pos2::new(c.x - r * 0.10, c.y - r * 0.30),
+            Pos2::new(c.x + r * 0.24, c.y + r * 0.28),
+        ];
+        p.add(egui::Shape::convex_polygon(peak, wm, Stroke::NONE));
+    } else if lower.contains("void") || lower.contains("abyss") || lower.contains("end") {
+        p.circle_stroke(c, r * 0.42, Stroke::new((r * 0.08).clamp(1.0, 2.0), wm));
+    } else if unlocked {
         let gloss_c = Pos2::new(c.x - r * 0.12, c.y - r * 0.22);
         p.circle_filled(gloss_c, r * 0.32, Color32::WHITE.gamma_multiply(0.20));
     }
 
-    // Top crown star
     if unlocked {
         let top = Pos2::new(c.x, c.y - r * 0.88);
         let crown_r = (r * 0.23).max(3.5);

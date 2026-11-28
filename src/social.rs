@@ -111,6 +111,9 @@ impl App {
                 CloudEvent::GroupDropsLoaded(drops) => {
                     self.cloud_group_drops = drops;
                 }
+                CloudEvent::BombRoomLoaded(room) => {
+                    self.bomb_room = Some(room);
+                }
             }
         }
         if signed_in_now {
@@ -699,22 +702,40 @@ impl App {
         let prev_peer = self.cloud_chat_peer.clone();
         ui.horizontal_wrapped(|ui| {
             let global_active = self.cloud_chat_peer.is_none();
-            if ui
-                .selectable_label(global_active, RichText::new("# Global Chat").strong())
-                .clicked()
-            {
+            let gbtn = egui::Button::new(
+                RichText::new("# Global Chat")
+                    .size(12.5)
+                    .strong()
+                    .color(if global_active {
+                        egui::Color32::from_rgb(16, 18, 22)
+                    } else {
+                        t::text()
+                    }),
+            )
+            .fill(if global_active { t::accent() } else { t::raised() })
+            .corner_radius(CornerRadius::same(255));
+            if ui.add(gbtn).clicked() {
                 self.cloud_chat_peer = None;
             }
             for f in &accepted {
                 let active = self.cloud_chat_peer.as_deref() == Some(f.id.as_str());
-                if ui
-                    .selectable_label(active, format!("@{}", f.username))
-                    .clicked()
-                {
+                let fbtn = egui::Button::new(
+                    RichText::new(format!("@{}", f.username))
+                        .size(12.5)
+                        .strong()
+                        .color(if active {
+                            egui::Color32::from_rgb(16, 18, 22)
+                        } else {
+                            t::text()
+                        }),
+                )
+                .fill(if active { t::accent() } else { t::raised() })
+                .corner_radius(CornerRadius::same(255));
+                if ui.add(fbtn).clicked() {
                     self.cloud_chat_peer = Some(f.id.clone());
                 }
             }
-            ui.add_space(8.0);
+            ui.add_space(6.0);
             if ui.small_button("↻ Refresh").clicked() {
                 cloud::spawn_fetch_messages(
                     self.cloud_session(),
@@ -726,6 +747,7 @@ impl App {
         });
         if self.cloud_chat_peer != prev_peer {
             self.cloud_messages.clear();
+            self.cloud_reply_to = None;
             cloud::spawn_fetch_messages(
                 self.cloud_session(),
                 self.cloud_chat_peer.clone(),
@@ -735,103 +757,321 @@ impl App {
         }
         ui.add_space(8.0);
 
-        let emoji_bar_h = if self.cloud_emoji_open { 44.0 } else { 0.0 };
-        let chat_h = (ui.available_height() - 52.0 - emoji_bar_h).max(160.0);
+        // Strictly reserve bottom height for composer + optional drawers so the input bar NEVER clips below the viewport
+        let reply_h = if self.cloud_reply_to.is_some() { 32.0 } else { 0.0 };
+        let drawer_h = if self.cloud_emoji_open {
+            54.0
+        } else if self.cloud_ore_picker_open {
+            92.0
+        } else {
+            0.0
+        };
+        let composer_h = 58.0_f32;
+        let frame_overhead = 32.0_f32;
+        let feed_h = (ui.available_height() - composer_h - reply_h - drawer_h - frame_overhead)
+            .max(120.0);
+
+        let mut reply_click: Option<(String, String)> = None;
+        let mut delete_click: Option<String> = None;
+        let mut join_room_click: Option<String> = None;
+
         t::card().inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ScrollArea::vertical()
                 .id_salt("social-chat-feed")
-                .max_height(chat_h)
+                .min_scrolled_height(feed_h)
+                .max_height(feed_h)
                 .stick_to_bottom(true)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    let avail = (ui.available_width() - 12.0).max(200.0);
                     if self.cloud_messages.is_empty() {
-                        ui.label(
-                            RichText::new("No messages yet. Say hello!")
-                                .size(12.5)
-                                .color(t::faint()),
-                        );
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(28.0);
+                            ui.label(
+                                RichText::new("No messages yet — break the ice! 💬")
+                                    .size(13.0)
+                                    .color(t::faint()),
+                            );
+                        });
                     } else {
                         for m in &self.cloud_messages {
                             let is_me = m.sender_id == self.save.cloud_user_id;
-                            let time_hhmm = m
-                                .created_at
-                                .get(11..16)
-                                .unwrap_or("");
-                            ui.horizontal_wrapped(|ui| {
-                                if !time_hhmm.is_empty() {
-                                    ui.label(
-                                        RichText::new(time_hhmm)
-                                            .size(10.5)
-                                            .monospace()
-                                            .color(t::faint()),
-                                    );
-                                }
-                                ui.label(
-                                    RichText::new(format!("@{}", m.sender_name))
-                                        .size(12.5)
-                                        .strong()
-                                        .color(if is_me { t::accent() } else { t::gold() }),
-                                );
-                                ui.label(
-                                    RichText::new(&m.body)
-                                        .size(13.0)
-                                        .color(t::text()),
-                                );
+                            let time_hhmm = m.created_at.get(11..16).unwrap_or("");
+                            let bubble_max = (avail * 0.78).clamp(200.0, 560.0);
+
+                            // Detect Layer Bomb invite codes like "Join room: ABC123"
+                            let invite_code = m.body.find("Join room: ").and_then(|pos| {
+                                let after = &m.body[pos + "Join room: ".len()..];
+                                let code: String = after
+                                    .chars()
+                                    .take_while(|c| c.is_ascii_alphanumeric())
+                                    .collect();
+                                (code.len() == 6).then_some(code)
                             });
-                            ui.add_space(4.0);
+
+                            let (reply_line, main_body) = if let Some(rest) = m.body.strip_prefix("> ") {
+                                if let Some((q, b)) = rest.split_once('\n') {
+                                    (Some(q), b)
+                                } else {
+                                    (None, m.body.as_str())
+                                }
+                            } else {
+                                (None, m.body.as_str())
+                            };
+
+                            let layout = if is_me {
+                                Layout::right_to_left(Align::TOP)
+                            } else {
+                                Layout::left_to_right(Align::TOP)
+                            };
+                            ui.with_layout(layout, |ui| {
+                                Frame::new()
+                                    .fill(if is_me {
+                                        t::accent().gamma_multiply(0.14)
+                                    } else {
+                                        t::raised()
+                                    })
+                                    .stroke(Stroke::new(
+                                        1.0_f32,
+                                        if is_me {
+                                            t::accent().gamma_multiply(0.45)
+                                        } else {
+                                            t::border()
+                                        },
+                                    ))
+                                    .corner_radius(CornerRadius::same(10))
+                                    .inner_margin(Margin::symmetric(12, 8))
+                                    .show(ui, |ui| {
+                                        ui.set_max_width(bubble_max);
+                                        ui.vertical(|ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    RichText::new(format!("@{}", m.sender_name))
+                                                        .size(11.5)
+                                                        .strong()
+                                                        .color(if is_me {
+                                                            t::accent()
+                                                        } else {
+                                                            t::gold()
+                                                        }),
+                                                );
+                                                if !time_hhmm.is_empty() {
+                                                    ui.label(
+                                                        RichText::new(time_hhmm)
+                                                            .size(10.5)
+                                                            .monospace()
+                                                            .color(t::faint()),
+                                                    );
+                                                }
+                                                ui.add_space(6.0);
+                                                if ui
+                                                    .small_button("↩")
+                                                    .on_hover_text("Reply")
+                                                    .clicked()
+                                                {
+                                                    let snippet: String =
+                                                        main_body.chars().take(48).collect();
+                                                    reply_click =
+                                                        Some((m.sender_name.clone(), snippet));
+                                                }
+                                                if is_me
+                                                    && ui
+                                                        .small_button("🗑")
+                                                        .on_hover_text("Delete message")
+                                                        .clicked()
+                                                {
+                                                    delete_click = Some(m.id.clone());
+                                                }
+                                            });
+                                            if let Some(q) = reply_line {
+                                                Frame::new()
+                                                    .fill(t::sunken())
+                                                    .corner_radius(CornerRadius::same(5))
+                                                    .inner_margin(Margin::symmetric(6, 3))
+                                                    .show(ui, |ui| {
+                                                        ui.label(
+                                                            RichText::new(q)
+                                                                .size(11.0)
+                                                                .italics()
+                                                                .color(t::muted()),
+                                                        );
+                                                    });
+                                                ui.add_space(2.0);
+                                            }
+                                            ui.label(
+                                                RichText::new(main_body)
+                                                    .size(13.0)
+                                                    .color(t::text()),
+                                            );
+                                            if let Some(code) = invite_code {
+                                                ui.add_space(4.0);
+                                                if t::primary_button(
+                                                    ui,
+                                                    &format!("💣 Join Layer Bomb ({code})"),
+                                                )
+                                                .clicked()
+                                                {
+                                                    join_room_click = Some(code);
+                                                }
+                                            }
+                                        });
+                                    });
+                            });
+                            ui.add_space(6.0);
                         }
                     }
                 });
         });
 
+        if let Some(r) = reply_click {
+            self.cloud_reply_to = Some(r);
+        }
+        if let Some(id) = delete_click {
+            cloud::spawn_delete_message(
+                self.cloud_session(),
+                id,
+                self.cloud_chat_peer.clone(),
+                self.cloud_tx.clone(),
+                ctx.clone(),
+            );
+        }
+        if let Some(code) = join_room_click {
+            self.join_bomb_room_by_code(ctx, code);
+            return;
+        }
+
+        // Reply banner
+        if let Some((ref r_user, ref r_snip)) = self.cloud_reply_to.clone() {
+            ui.add_space(4.0);
+            Frame::new()
+                .fill(t::raised())
+                .stroke(Stroke::new(1.0_f32, t::accent().gamma_multiply(0.45)))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(Margin::symmetric(10, 4))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("↩ Replying to @{r_user}: {r_snip}"))
+                                .size(11.5)
+                                .color(t::muted()),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.small_button("✕").clicked() {
+                                self.cloud_reply_to = None;
+                            }
+                        });
+                    });
+                });
+        }
+
+        // Emoji drawer
         if self.cloud_emoji_open {
-            ui.add_space(6.0);
+            ui.add_space(4.0);
             t::card().inner_margin(Margin::symmetric(8, 5)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
                     const EMOJIS: &[&str] = &[
-                        "😀", "😂", "😎", "🔥", "💀", "😭", "🎉", "🏆", "💎", "⛏",
-                        "⚡", "🌌", "⭐", "✨", "👑", "❤", "👍", "👀", "🤝", "🍀",
+                        "😀", "😂", "😎", "🔥", "💀", "😭", "🎉", "🏆", "💎", "⛏", "💣", "⚡",
+                        "🌌", "⭐", "✨", "👑", "❤", "👍", "👀", "🤝", "🍀", "🚀", "🎯", "GG",
                     ];
                     for em in EMOJIS {
-                        if ui.button(RichText::new(*em).size(15.0)).clicked() {
+                        if ui.button(RichText::new(*em).size(14.5)).clicked() {
                             self.cloud_chat_input.push_str(em);
+                        }
+                    }
+                });
+            });
+        } else if self.cloud_ore_picker_open {
+            // Share Ore quick-mention drawer
+            ui.add_space(4.0);
+            t::card().inner_margin(Margin::symmetric(10, 6)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("💎 Share Block:").size(12.0).color(t::accent()));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.cloud_ore_search)
+                            .desired_width(200.0)
+                            .hint_text("Search block name…"),
+                    );
+                });
+                ui.add_space(4.0);
+                let q = self.cloud_ore_search.trim().to_lowercase();
+                let mut matches: Vec<(String, String)> = Vec::new();
+                for o in &self.data.ores {
+                    if q.is_empty() || o.name.to_lowercase().contains(&q) {
+                        matches.push((o.name.clone(), Self::rarity(o.rarity)));
+                        if matches.len() >= 6 {
+                            break;
+                        }
+                    }
+                }
+                ui.horizontal_wrapped(|ui| {
+                    for (name, rar) in matches {
+                        if ui.small_button(format!("{name} ({rar})")).clicked() {
+                            self.cloud_chat_input
+                                .push_str(&format!("[💎 {name} — {rar}] "));
+                            self.cloud_ore_picker_open = false;
+                            self.cloud_ore_search.clear();
                         }
                     }
                 });
             });
         }
 
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if ui
-                .button(RichText::new("😀").size(15.0))
-                .on_hover_text("Insert emoji")
-                .clicked()
-            {
-                self.cloud_emoji_open = !self.cloud_emoji_open;
-            }
-            let input_w = (ui.available_width() - 92.0).max(140.0);
-            let resp = ui.add(
-                egui::TextEdit::singleline(&mut self.cloud_chat_input)
-                    .desired_width(input_w)
-                    .hint_text("Write a message…"),
-            );
-            let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (t::primary_button(ui, "Send").clicked() || enter)
-                && !self.cloud_chat_input.trim().is_empty()
-            {
-                let msg = std::mem::take(&mut self.cloud_chat_input);
-                cloud::spawn_send_message(
-                    self.cloud_session(),
-                    self.cloud_chat_peer.clone(),
-                    msg,
-                    self.cloud_tx.clone(),
-                    ctx.clone(),
+        // Pinned bottom composer bar
+        ui.add_space(6.0);
+        t::card().inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                if ui
+                    .button(RichText::new("😀").size(15.0))
+                    .on_hover_text("Emoji picker")
+                    .clicked()
+                {
+                    self.cloud_emoji_open = !self.cloud_emoji_open;
+                    self.cloud_ore_picker_open = false;
+                }
+                if ui
+                    .button(RichText::new("💎").size(15.0))
+                    .on_hover_text("Share a block in chat")
+                    .clicked()
+                {
+                    self.cloud_ore_picker_open = !self.cloud_ore_picker_open;
+                    self.cloud_emoji_open = false;
+                }
+                let input_w = (ui.available_width() - 88.0).max(120.0);
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut self.cloud_chat_input)
+                        .desired_width(input_w)
+                        .hint_text(if self.cloud_chat_peer.is_none() {
+                            "Message #Global Chat…"
+                        } else {
+                            "Send a direct message…"
+                        }),
                 );
-            }
+                let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if (t::primary_button(ui, "Send").clicked() || enter)
+                    && !self.cloud_chat_input.trim().is_empty()
+                {
+                    let raw_msg = std::mem::take(&mut self.cloud_chat_input);
+                    let final_msg = if let Some((ru, rs)) = self.cloud_reply_to.take() {
+                        format!("> @{ru}: {rs}\n{raw_msg}")
+                    } else {
+                        raw_msg
+                    };
+                    cloud::spawn_send_message(
+                        self.cloud_session(),
+                        self.cloud_chat_peer.clone(),
+                        final_msg,
+                        self.cloud_tx.clone(),
+                        ctx.clone(),
+                    );
+                    resp.request_focus();
+                }
+            });
         });
     }
 

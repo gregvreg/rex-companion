@@ -153,6 +153,30 @@ drop policy if exists "group_drops_delete_own" on public.group_drops;
 create policy "group_drops_delete_own" on public.group_drops
     for delete to authenticated using (auth.uid() = user_id);
 
+-- 6. Layer Bomb multiplayer rooms (turn-based Word Bomb for REx layers)
+create table if not exists public.bomb_rooms (
+    code text primary key,
+    host_id uuid not null references public.profiles(id) on delete cascade,
+    status text not null default 'lobby' check (status in ('lobby', 'playing', 'finished')),
+    state_json jsonb not null default '{}'::jsonb,
+    updated_at timestamptz not null default now()
+);
+
+alter table public.bomb_rooms enable row level security;
+
+drop policy if exists "bomb_rooms_select_auth" on public.bomb_rooms;
+create policy "bomb_rooms_select_auth" on public.bomb_rooms
+    for select to authenticated using (true);
+drop policy if exists "bomb_rooms_insert_auth" on public.bomb_rooms;
+create policy "bomb_rooms_insert_auth" on public.bomb_rooms
+    for insert to authenticated with check (auth.uid() = host_id);
+drop policy if exists "bomb_rooms_update_auth" on public.bomb_rooms;
+create policy "bomb_rooms_update_auth" on public.bomb_rooms
+    for update to authenticated using (true) with check (true);
+drop policy if exists "bomb_rooms_delete_host" on public.bomb_rooms;
+create policy "bomb_rooms_delete_host" on public.bomb_rooms
+    for delete to authenticated using (auth.uid() = host_id);
+
 -- Grant table permissions to the authenticated role (RLS policies enforce per-row access)
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on table public.profiles to authenticated;
@@ -160,6 +184,7 @@ grant select, insert, update, delete on table public.cloud_saves to authenticate
 grant select, insert, update, delete on table public.friendships to authenticated;
 grant select, insert, update, delete on table public.messages to authenticated;
 grant select, insert, update, delete on table public.group_drops to authenticated;
+grant select, insert, update, delete on table public.bomb_rooms to authenticated;
 
 -- Force Supabase PostgREST API to reload schema cache immediately
 notify pgrst, 'reload schema';

@@ -249,23 +249,6 @@ impl App {
                         self.page = Page::Profile;
                         self.note.clear();
                     }
-                    ui.add_space(6.0);
-                    let overlay_btn = egui::Button::new(
-                        RichText::new("◱  Overlay Mode")
-                            .size(12.5)
-                            .color(t::text()),
-                    )
-                    .min_size(egui::vec2(ui.available_width(), 30.0))
-                    .fill(t::raised())
-                    .stroke(Stroke::new(1.0_f32, t::border()))
-                    .corner_radius(CornerRadius::same(7));
-                    if ui
-                        .add(overlay_btn)
-                        .on_hover_text("Compact always-on-top HUD over Roblox")
-                        .clicked()
-                    {
-                        self.toggle_overlay_mode(ctx, true);
-                    }
                 });
             });
         egui::CentralPanel::default()
@@ -994,7 +977,16 @@ impl App {
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     t::section(ui, "Release Logs");
-                    let logs: [(&str, &[&str]); 11] = [
+                    let logs: [(&str, &[&str]); 12] = [
+                        (
+                            "v2.1.0",
+                            &[
+                                "New Layer Bomb minigame (Word Bomb-style): name a block from the target layer before the bomb explodes! 2 lives per player, Solo & Online Multiplayer via friend invites or 6-character room code.",
+                                "Redesigned Social Chat: fixed bottom input bar clipping, modern left/right message bubbles, Reply, Delete own messages, Share Block picker, expanded Emoji Picker, and clickable Layer Bomb invites.",
+                                "Upgraded World & Layer Badges with unique thematic shapes and inner vector emblems per world & layer.",
+                                "Removed Overlay Mode for a cleaner, more focused interface.",
+                            ],
+                        ),
                         (
                             "v2.0.3",
                             &[
@@ -3626,6 +3618,7 @@ impl App {
                     (MiniGame::Guesser, "Rarity Guesser"),
                     (MiniGame::WorldLayer, "World / Layer"),
                     (MiniGame::Zoomed, "Zoomed Quiz"),
+                    (MiniGame::LayerBomb, "Layer Bomb"),
                 ],
             );
         });
@@ -3636,6 +3629,7 @@ impl App {
             MiniGame::Guesser => self.guesser_game(ui),
             MiniGame::WorldLayer => self.world_layer_quiz(ui),
             MiniGame::Zoomed => self.zoomed_quiz(ui),
+            MiniGame::LayerBomb => self.layer_bomb_game(ui),
         }
     }
 

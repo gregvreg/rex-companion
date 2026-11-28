@@ -6,12 +6,12 @@
 
 ### A fast, native desktop companion for exploring, collecting, auto-tracking, and sharing your progress in **REx: Reincarnated** (Linux & Windows).
 
-Built with **Rust** and **egui** — comes with a bundled block spreadsheet so it works out of the box, built-in auto-updates, an always-on-top overlay HUD, and optional **Supabase Cloud & Social** features.
+Built with **Rust** and **egui** — comes with a bundled block spreadsheet so it works out of the box, built-in auto-updates, 6 minigames (including Online **Layer Bomb**), and **Supabase Cloud & Social** features.
 
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-informational)
 ![UI](https://img.shields.io/badge/UI-egui%20%2F%20eframe-blue)
-![Version](https://img.shields.io/badge/Version-v2.0.3-blueviolet)
+![Version](https://img.shields.io/badge/Version-v2.1.0-blueviolet)
 
 </div>
 
@@ -20,7 +20,7 @@ Built with **Rust** and **egui** — comes with a bundled block spreadsheet so i
 ## 🧭 Contents
 
 - [✨ Features](#-features)
-- [☁️ Social & Cloud (v2.0)](#-social--cloud-v20)
+- [☁️ Social & Cloud (v2.0+)](#-social--cloud-v20)
 - [🚀 Installation & Updates](#-installation--updates)
 - [📊 Spreadsheet Data (`.xlsx`)](#-spreadsheet-data-xlsx)
 - [🤖 Discord Tracker Auto-Sync](#-discord-tracker-auto-sync)
@@ -38,20 +38,19 @@ Built with **Rust** and **egui** — comes with a bundled block spreadsheet so i
 | 📚 **Encyclopedia** | Browse, search, and filter every block by world, rarity tier, and event. Resizable list/details split, large block artwork preview, recorded **Obtained on** timestamps, and keyboard shortcuts (`/` search, `↑`/`↓` navigate, `Space` toggle obtained). |
 | ✅ **Collection, Variants & Wishlist** | Responsive world & layer column grids (with **Cave Exclusive** grouping and `Obtained on` timestamps), **⚡ Ionized** & **🌌 Spectral** variant tracking, **★ Hunting Targets** (Wishlist), and **Best Layers to Hunt** recommendations. |
 | 🤖 **Tracker, Analytics & Sessions** | Connect a read-only Discord bot to auto-check mined blocks & variants, browse Discord-style drop cards (preserving Rarity Tier colors on Ionized/Spectral drops), filter by World/Tier/Variant, view **Daily/Weekly Timeline Charts**, **Tier/World Breakdowns**, a **Luck Meter** (rarity vs `Blocks Mined`), and time **Farm Sessions** with history. |
-| ◱ **Compact Overlay Mode** | One-click **Always-on-top** compact HUD over Roblox showing your latest Tracker drop, *Hunting Targets* with quick check-off, and active Farm Session timer. |
-| ☁️ **Social & Cloud** | Create a free account to sync saves across PCs, add friends by `@username`, view friends' profiles & badges, compare collections in 1 click, chat in `# Global Chat` or DMs with emojis, and share drops in **Group Tracker**. |
-| 🪪 **Profile, Badges & Share Card** | Unlock world & layer trophies, display toggleable **Rarest Ore Today / Week / Month / Year**, customize avatar & favorite blocks, compare collections with friends (`REX1:` code or `.json`), and export clean Shareable Profile Cards to clipboard or PNG. |
-| 🎮 **5 Minigames** | **Higher or Lower**, **Memory Match** (Easy / Medium / Hard), **Rarity Guesser** (`10M`–`50B` precision slider), **Guess the World / Layer** (Endless Streak), and **Zoomed / Silhouette Quiz** — always displaying static block icons even in *No Images* mode. |
+| ☁️ **Social & Cloud** | Create a free account to sync saves across PCs, add friends by `@username`, view friends' profiles & badges, compare collections in 1 click, chat in `# Global Chat` or DMs (bubbles, replies, delete, emoji picker, block sharing, clickable game invites), and share drops in **Group Tracker**. |
+| 🪪 **Profile, Unique Badges & Share Card** | Unlock thematic World & Layer badges (unique shapes & emblems per world/layer archetype), display toggleable **Rarest Ore Today / Week / Month / Year**, customize avatar & favorite blocks, compare collections with friends (`REX1:` code or `.json`), and export clean Shareable Profile Cards to clipboard or PNG. |
+| 🎮 **6 Minigames (incl. Online Layer Bomb)** | **Layer Bomb** (Word Bomb for REx layers — 2 lives per player, Solo & Online Multiplayer with 6-char invite codes & friend DM invites), **Higher or Lower**, **Memory Match** (Easy / Medium / Hard), **Rarity Guesser** (`10M`–`50B` precision slider), **Guess the World / Layer**, and **Zoomed / Silhouette Quiz**. |
 | 🎨 **Themes, Fonts & Performance** | 17 App Themes (including 6 **REx Rarity Tier** themes: *Transcendent*, *Enigmatic*, *Unfathomable*, *Otherworldly*, *Imaginary*, *Zenith*), custom UI fonts, **Images & Performance** modes (*Classic*, *Static GIFs*, *No Images*), Backup & Restore, and 2-step *Erase All Data*. |
 
 ---
 
-## ☁️ Social & Cloud (v2.0)
+## ☁️ Social & Cloud (v2.0+)
 
 Open **Social & Cloud** in the sidebar to:
 - **Account & Sync**: Create an account or sign in, click **Upload Save to Cloud** on one PC and **Download Save from Cloud** on another. Your full save (`cloud_saves`) is strictly private via PostgreSQL Row Level Security (RLS).
 - **Friends**: Search and add friends by `@username`, accept/decline requests, inspect their full **Profile & Badges**, or click **Compare** for instant 1-click collection comparison.
-- **Chat**: Talk in `# Global Chat` or private DMs with accepted friends, complete with an emoji picker (`😀`) and timestamps.
+- **Chat**: Talk in `# Global Chat` or private DMs with message bubbles, **Reply (`↩`)**, **Delete (`🗑`)**, an **Emoji Picker (`😀`)**, **Share Block (`💎`)** tags, and clickable **💣 Join Layer Bomb** invites.
 - **Group Tracker**: Share your local Discord Tracker drops to a live group feed (*Friends + Me* or *Everyone*) with a **🏆 Group Rarest** banner.
 
 > If you are self-hosting your own Supabase project, run [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL Editor to create all tables, RLS policies, and `GRANT` permissions.
