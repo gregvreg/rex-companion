@@ -1536,14 +1536,29 @@ impl App {
         self.next_guesser_round();
     }
     fn next_guesser_round(&mut self) {
-        let valid: Vec<usize> = self
+        let mut valid: Vec<usize> = self
             .data
             .ores
             .iter()
             .enumerate()
-            .filter(|(_, o)| o.rarity >= 10.0)
+            .filter(|(_, o)| {
+                o.rarity >= 10_000_000.0
+                    && o.rarity <= 50_000_000_000.0
+                    && self.icons.has_image(&o.name)
+            })
             .map(|(i, _)| i)
             .collect();
+        if valid.is_empty() {
+            // Fallback while icons are still finishing initial load
+            valid = self
+                .data
+                .ores
+                .iter()
+                .enumerate()
+                .filter(|(_, o)| o.rarity >= 10_000_000.0 && o.rarity <= 50_000_000_000.0)
+                .map(|(i, _)| i)
+                .collect();
+        }
         if valid.is_empty() {
             self.guesser_ore = 0;
             self.guesser_revealed = false;
@@ -1552,7 +1567,7 @@ impl App {
         let mut rng = rand::thread_rng();
         let idx = valid[rng.gen_range(0..valid.len())];
         self.guesser_ore = idx;
-        self.guesser_log = 5.0;
+        self.guesser_log = 8.5;
         self.guesser_revealed = false;
         self.guesser_last_pts = 0;
     }
@@ -1603,8 +1618,15 @@ impl App {
         let mut unique_indices: Vec<usize> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
         for (i, o) in self.data.ores.iter().enumerate() {
-            if seen.insert(o.name.to_lowercase()) {
+            if self.icons.has_image(&o.name) && seen.insert(o.name.to_lowercase()) {
                 unique_indices.push(i);
+            }
+        }
+        if unique_indices.len() < pairs {
+            for (i, o) in self.data.ores.iter().enumerate() {
+                if seen.insert(o.name.to_lowercase()) {
+                    unique_indices.push(i);
+                }
             }
         }
         let mut rng = rand::thread_rng();
@@ -1951,9 +1973,41 @@ impl App {
         self.persist()
     }
     fn next_higher_round(&mut self) {
-        self.left = self.right;
-        self.right = rand::thread_rng().gen_range(0..self.data.ores.len());
-        self.revealed = false
+        let mut pool: Vec<usize> = self
+            .data
+            .ores
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| self.icons.has_image(&o.name))
+            .map(|(i, _)| i)
+            .collect();
+        if pool.len() < 2 {
+            pool = (0..self.data.ores.len()).collect();
+        }
+        if pool.len() < 2 {
+            self.revealed = false;
+            return;
+        }
+        let mut rng = rand::thread_rng();
+        let right_has_img = self
+            .data
+            .ores
+            .get(self.right)
+            .is_some_and(|o| self.icons.has_image(&o.name));
+        self.left = if right_has_img {
+            self.right
+        } else {
+            pool[rng.gen_range(0..pool.len())]
+        };
+        let mut cand = pool[rng.gen_range(0..pool.len())];
+        for _ in 0..8 {
+            if cand != self.left {
+                break;
+            }
+            cand = pool[rng.gen_range(0..pool.len())];
+        }
+        self.right = cand;
+        self.revealed = false;
     }
     fn load_avatar(&mut self, ctx: &egui::Context, source: &str) {
         let source = source.trim().to_owned();
@@ -2659,6 +2713,9 @@ fn main() {
     }
     let options = eframe::NativeOptions {
         viewport,
+        // On Wayland/Linux (Arch/Hyprland/KWin/Mutter), OpenGL vsync=true blocks swap_buffers()
+        // when the window is unfocused or on another workspace, causing "Application not responding".
+        vsync: !cfg!(target_os = "linux"),
         ..Default::default()
     };
     let _ = eframe::run_native(

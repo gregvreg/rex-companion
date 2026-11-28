@@ -125,94 +125,14 @@ pub const PROFILE_THEMES: [ProfileTheme; 12] = [
     },
 ];
 
-pub struct ResolvedProfileTheme {
-    pub banner_top: Color32,
-    pub banner_bottom: Color32,
-    pub accent: Color32,
-    pub card_tint: Color32,
-    pub border: Color32,
-    pub page_bg_tint: Option<Color32>,
-    pub is_completionist: bool,
-    pub pattern_seed: u64,
-}
-
-fn mix_rgb(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let inv = 1.0 - t;
-    Color32::from_rgb(
-        (a.r() as f32 * inv + b.r() as f32 * t).round() as u8,
-        (a.g() as f32 * inv + b.g() as f32 * t).round() as u8,
-        (a.b() as f32 * inv + b.b() as f32 * t).round() as u8,
-    )
-}
-
-pub fn world_completion_theme(world: &str) -> ResolvedProfileTheme {
-    let accent = world_accent(world);
-    let gold = Color32::from_rgb(245, 206, 102);
-    let dark = Color32::from_rgb(14, 16, 22);
-    ResolvedProfileTheme {
-        banner_top: mix_rgb(accent, gold, 0.25).gamma_multiply(0.62),
-        banner_bottom: mix_rgb(dark, accent, 0.24),
-        accent,
-        card_tint: mix_rgb(Color32::from_rgb(18, 20, 27), accent, 0.12),
-        border: mix_rgb(accent, gold, 0.35),
-        page_bg_tint: Some(mix_rgb(Color32::from_rgb(12, 14, 19), accent, 0.08)),
-        is_completionist: true,
-        pattern_seed: hash_str(world),
-    }
-}
-
-pub fn layer_completion_theme(world: &str, layer: &str) -> ResolvedProfileTheme {
-    let accent = layer_accent(world, layer);
-    let w_acc = world_accent(world);
-    let dark = Color32::from_rgb(14, 16, 22);
-    ResolvedProfileTheme {
-        banner_top: mix_rgb(accent, w_acc, 0.2).gamma_multiply(0.56),
-        banner_bottom: mix_rgb(dark, w_acc, 0.22),
-        accent,
-        card_tint: mix_rgb(Color32::from_rgb(18, 20, 27), accent, 0.10),
-        border: accent.gamma_multiply(0.75),
-        page_bg_tint: Some(mix_rgb(Color32::from_rgb(12, 14, 19), accent, 0.06)),
-        is_completionist: true,
-        pattern_seed: hash_str(&format!("{world}::{layer}")),
-    }
-}
-
-pub fn resolve_profile_theme(id: &str) -> ResolvedProfileTheme {
-    if let Some(world) = id.strip_prefix("world:") {
-        if !world.is_empty() {
-            return world_completion_theme(world);
-        }
-    }
-    if let Some(rest) = id.strip_prefix("layer:") {
-        if let Some((world, layer)) = rest.split_once("::") {
-            if !world.is_empty() && !layer.is_empty() {
-                return layer_completion_theme(world, layer);
-            }
-        }
-    }
-    let pt = PROFILE_THEMES
+pub fn profile_theme(id: &str) -> &'static ProfileTheme {
+    PROFILE_THEMES
         .iter()
         .find(|pt| pt.id == id)
-        .unwrap_or(&PROFILE_THEMES[0]);
-    ResolvedProfileTheme {
-        banner_top: pt.banner_top,
-        banner_bottom: pt.banner_bottom,
-        accent: pt.accent,
-        card_tint: pt.card_tint,
-        border: pt.border,
-        page_bg_tint: None,
-        is_completionist: false,
-        pattern_seed: 0,
-    }
+        .unwrap_or(&PROFILE_THEMES[0])
 }
 
-pub fn paint_profile_banner(
-    ui: &Ui,
-    rect: Rect,
-    radius: u8,
-    theme: &ResolvedProfileTheme,
-) {
+pub fn paint_profile_banner(ui: &Ui, rect: Rect, radius: u8, theme: &ProfileTheme) {
     let p = ui.painter();
     let top_rect = Rect::from_min_max(rect.min, egui::pos2(rect.right(), rect.center().y));
     let bot_rect = Rect::from_min_max(egui::pos2(rect.left(), rect.center().y), rect.max);
@@ -227,31 +147,6 @@ pub fn paint_profile_banner(
         theme.banner_top,
     );
     p.rect_filled(bot_rect, egui::CornerRadius::ZERO, theme.banner_bottom);
-
-    if theme.is_completionist {
-        // Subtle geometric facets unique to each World/Layer completionist theme
-        let clip = ui.painter().with_clip_rect(rect);
-        let steps = 5usize;
-        for i in 0..steps {
-            let h = theme.pattern_seed.wrapping_add((i as u64).wrapping_mul(2654435761));
-            let fx = ((h & 0xFFFF) as f32 / 65535.0) * rect.width();
-            let fy = (((h >> 16) & 0xFFFF) as f32 / 65535.0) * rect.height();
-            let rad = 14.0 + (((h >> 32) & 0xFF) as f32 / 255.0) * 24.0;
-            let sides = if (h >> 40) & 1 == 0 { 6 } else { 4 };
-            let pts = regular_polygon(
-                egui::pos2(rect.left() + fx, rect.top() + fy),
-                rad,
-                sides,
-                0.25 * (i as f32),
-            );
-            clip.add(egui::Shape::convex_polygon(
-                pts,
-                theme.accent.gamma_multiply(0.11),
-                Stroke::new(1.0_f32, theme.accent.gamma_multiply(0.24)),
-            ));
-        }
-    }
-
     p.line_segment(
         [
             egui::pos2(rect.left(), rect.bottom()),

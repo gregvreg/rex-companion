@@ -111,9 +111,13 @@ impl Icons {
                 }
             }
         }
-        if processed == MAX_UPLOADS_PER_FRAME {
-            ctx.request_repaint_after(std::time::Duration::from_millis(12));
+        if processed == MAX_UPLOADS_PER_FRAME && ctx.input(|i| i.focused) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(32));
         }
+    }
+
+    pub fn has_image(&self, name: &str) -> bool {
+        self.textures.contains_key(name)
     }
 
     pub fn get(&self, name: &str) -> Option<&egui::TextureHandle> {
