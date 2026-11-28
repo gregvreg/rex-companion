@@ -54,6 +54,62 @@ pub struct DiscordDrop {
     pub event: String,
     pub loadout: String,
     pub timestamp: String,
+    pub cave: String,
+}
+
+impl DiscordDrop {
+    pub fn cave_label(&self) -> Option<String> {
+        let c = self.cave.trim();
+        if !c.is_empty() {
+            return Some(c.to_owned());
+        }
+        extract_cave_from_rarity_text(&self.rarity_text)
+    }
+
+    pub fn display_name(&self) -> String {
+        let cave = self.cave_label();
+        format_drop_name(&self.ore_name, self.variant, cave.as_deref())
+    }
+}
+
+pub fn extract_cave_from_rarity_text(rarity_text: &str) -> Option<String> {
+    let lower = rarity_text.to_lowercase();
+    let idx = lower.find(" in ")?;
+    let rest = rarity_text[idx + 4..].trim().trim_end_matches(['.', '!', ')']).trim();
+    if rest.is_empty() || !rest.to_lowercase().contains("cave") {
+        return None;
+    }
+    let normalized = if rest.ends_with("Caves") {
+        format!("{}Cave", &rest[..rest.len() - 5])
+    } else if rest.ends_with("caves") {
+        format!("{}cave", &rest[..rest.len() - 5])
+    } else {
+        rest.to_owned()
+    };
+    Some(normalized)
+}
+
+pub fn extract_cave_from_title(raw_ore: &str) -> Option<String> {
+    let open = raw_ore.rfind('(')?;
+    let close = raw_ore[open..].find(')')?;
+    let inside = raw_ore[open + 1..open + close].trim();
+    if inside.to_lowercase().contains("cave") {
+        Some(inside.to_owned())
+    } else {
+        None
+    }
+}
+
+pub fn format_drop_name(ore_name: &str, variant: Variant, cave: Option<&str>) -> String {
+    let prefix = match variant {
+        Variant::Normal => "",
+        Variant::Ionized => "Ionized ",
+        Variant::Spectral => "Spectral ",
+    };
+    match cave.map(str::trim).filter(|c| !c.is_empty()) {
+        Some(c) => format!("{prefix}{ore_name} ({c})"),
+        None => format!("{prefix}{ore_name}"),
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -142,6 +198,7 @@ pub struct ParsedFind {
     pub blocks_mined: Option<u64>,
     pub event: String,
     pub loadout: String,
+    pub cave: Option<String>,
 }
 
 pub fn send_desktop_notification(title: &str, body: &str) {
@@ -376,6 +433,7 @@ fn run_sync(
                             .filter(|s| !s.trim().is_empty())
                             .map(str::to_owned)
                             .unwrap_or_else(|| msg.timestamp.clone()),
+                        cave: found.cave.clone().unwrap_or_default(),
                     });
                 }
             }
@@ -735,6 +793,8 @@ fn parse_embed_parts(
             continue;
         }
         let variant = detect_variant(&raw_ore);
+        let cave = extract_cave_from_title(&raw_ore)
+            .or_else(|| extract_cave_from_rarity_text(&rarity_text));
         let world_hint = lines.get(idx + 1).cloned();
         return Some(ParsedFind {
             player,
@@ -746,6 +806,7 @@ fn parse_embed_parts(
             blocks_mined,
             event,
             loadout,
+            cave,
         });
     }
     None

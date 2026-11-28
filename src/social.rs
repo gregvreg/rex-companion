@@ -148,17 +148,21 @@ impl App {
                     }
                 }
                 CloudEvent::FriendsLoaded(list) => {
+                    for f in &list {
+                        self.cloud_profile_cache
+                            .insert(f.profile.id.clone(), f.profile.clone());
+                    }
                     self.cloud_friends = list;
                 }
                 CloudEvent::MessagesLoaded(msgs) => {
-                    let latest_other_id = msgs
+                    let latest_other = msgs
                         .iter()
                         .rev()
-                        .find(|m| m.sender_id != self.save.cloud_user_id)
-                        .map(|m| m.id.clone());
+                        .find(|m| m.sender_id != self.save.cloud_user_id);
                     let viewing_chat =
                         self.page == Page::Social && self.social_tab == SocialTab::Chat;
-                    if let Some(id) = latest_other_id {
+                    if let Some(m) = latest_other {
+                        let id = m.id.clone();
                         if viewing_chat {
                             self.cloud_last_seen_msg_id = id;
                             self.cloud_unread_chat = false;
@@ -166,6 +170,20 @@ impl App {
                             self.cloud_last_seen_msg_id = id;
                         } else if self.cloud_last_seen_msg_id != id {
                             self.cloud_unread_chat = true;
+                            let my_ping = format!(
+                                "@{}",
+                                self.save.cloud_username.trim().trim_start_matches('@')
+                            )
+                            .to_lowercase();
+                            if my_ping.len() > 1
+                                && m.body.to_lowercase().contains(&my_ping)
+                                && self.save.discord_notifications
+                            {
+                                discord::send_desktop_notification(
+                                    &format!("🔔 @{} pinged you!", m.sender_name),
+                                    &m.body,
+                                );
+                            }
                         }
                     } else if viewing_chat {
                         self.cloud_unread_chat = false;
@@ -222,7 +240,20 @@ impl App {
                     }
                 }
                 CloudEvent::LeaderboardLoaded(list) => {
+                    for p in &list {
+                        self.cloud_profile_cache.insert(p.id.clone(), p.clone());
+                    }
                     self.cloud_leaderboard = list;
+                }
+                CloudEvent::ProfileViewed(prof) => {
+                    self.cloud_profile_cache.insert(prof.id.clone(), prof.clone());
+                    self.cloud_view_profile = Some(prof);
+                }
+                CloudEvent::PublicBombRoomsLoaded(rooms) => {
+                    self.bomb_public_rooms = rooms;
+                }
+                CloudEvent::PublicDuelRoomsLoaded(rooms) => {
+                    self.duel_public_rooms = rooms;
                 }
                 CloudEvent::ReactionsLoaded(list) => {
                     self.cloud_reactions = list;
@@ -385,7 +416,7 @@ impl App {
         let rarest_opt = self.rarest_discord_drop().cloned();
         let rarest = rarest_opt
             .as_ref()
-            .map(|d| format!("{} ({})", d.ore_name, d.rarity_text))
+            .map(|d| format!("{} ({})", d.display_name(), d.rarity_text))
             .unwrap_or_default();
         let rarest_val = rarest_opt.map(|d| d.rarity_value).unwrap_or(0.0);
         let display_name = if self.save.profile_name.trim().is_empty() {
@@ -418,6 +449,9 @@ impl App {
             activity: self.current_activity_label(),
             last_seen_at: String::new(),
             active_title: self.active_title_display(),
+            avatar_url: self.save.profile_avatar.clone(),
+            profile_theme: self.save.profile_theme.clone(),
+            favorite_ores: self.save.favorite_ores.clone(),
         };
         self.cloud_busy = true;
         self.cloud_status = "Uploading save to cloud…".into();
@@ -866,9 +900,40 @@ impl App {
                     );
                 } else {
                     for f in accepted {
+                        let av_tex = self.resolve_profile_avatar(ctx, &f.profile.avatar_url);
+                        let ptheme = badges::profile_theme(if f.profile.profile_theme.is_empty() {
+                            "cobalt"
+                        } else {
+                            &f.profile.profile_theme
+                        });
                         t::card().inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
                             ui.set_width((max_w - 30.0).max(220.0));
                             ui.horizontal(|ui| {
+                                let (av_rect, av_resp) = ui.allocate_exact_size(
+                                    egui::Vec2::splat(36.0),
+                                    egui::Sense::click(),
+                                );
+                                badges::paint_avatar(
+                                    ui,
+                                    av_rect,
+                                    av_tex.as_ref(),
+                                    &f.profile.username,
+                                    ptheme.accent,
+                                );
+                                if av_resp
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(format!("View @{}'s full profile", f.profile.username))
+                                    .clicked()
+                                {
+                                    self.cloud_view_profile = Some(f.profile.clone());
+                                    cloud::spawn_fetch_profile_by_id(
+                                        self.cloud_session(),
+                                        f.profile.id.clone(),
+                                        self.cloud_tx.clone(),
+                                        ctx.clone(),
+                                    );
+                                }
+                                ui.add_space(6.0);
                                 ui.vertical(|ui| {
                                     let (online, presence_lbl) = v22::format_presence(
                                         &f.profile.last_seen_at,
@@ -884,12 +949,30 @@ impl App {
                                                     t::faint()
                                                 }),
                                         );
-                                        ui.label(
-                                            RichText::new(format!("@{}", f.profile.username))
-                                                .size(15.0)
-                                                .strong()
-                                                .color(t::text()),
-                                        );
+                                        let name_resp = ui
+                                            .add(
+                                                egui::Label::new(
+                                                    RichText::new(format!("@{}", f.profile.username))
+                                                        .size(15.0)
+                                                        .strong()
+                                                        .color(t::text()),
+                                                )
+                                                .sense(egui::Sense::click()),
+                                            )
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .on_hover_text(format!(
+                                                "View @{}'s full profile",
+                                                f.profile.username
+                                            ));
+                                        if name_resp.clicked() {
+                                            self.cloud_view_profile = Some(f.profile.clone());
+                                            cloud::spawn_fetch_profile_by_id(
+                                                self.cloud_session(),
+                                                f.profile.id.clone(),
+                                                self.cloud_tx.clone(),
+                                                ctx.clone(),
+                                            );
+                                        }
                                         if !f.profile.active_title.is_empty() {
                                             ui.label(
                                                 RichText::new(&f.profile.active_title)
@@ -949,6 +1032,12 @@ impl App {
                                     }
                                     if ui.button("Profile").clicked() {
                                         self.cloud_view_profile = Some(f.profile.clone());
+                                        cloud::spawn_fetch_profile_by_id(
+                                            self.cloud_session(),
+                                            f.profile.id.clone(),
+                                            self.cloud_tx.clone(),
+                                            ctx.clone(),
+                                        );
                                     }
                                     if t::primary_button(ui, "Compare").clicked() {
                                         self.friend_name = format!("@{}", f.profile.username);
@@ -1081,8 +1170,41 @@ impl App {
             }
         }
 
+        // Compute @mention autocomplete candidates when user types "@..."
+        let mention_prefix: Option<String> = self
+            .cloud_chat_input
+            .split_whitespace()
+            .last()
+            .and_then(|w| w.strip_prefix('@'))
+            .map(|s| s.to_lowercase());
+        let mut mention_candidates: Vec<String> = Vec::new();
+        if let Some(ref mp) = mention_prefix {
+            let mut seen_u: HashSet<String> = HashSet::new();
+            let mut add_u = |u: &str| {
+                let clean = u.trim().trim_start_matches('@');
+                let lower = clean.to_lowercase();
+                if !clean.is_empty()
+                    && (mp.is_empty() || lower.starts_with(mp))
+                    && seen_u.insert(lower)
+                {
+                    mention_candidates.push(clean.to_owned());
+                }
+            };
+            for f in &accepted {
+                add_u(&f.username);
+            }
+            for p in &self.cloud_leaderboard {
+                add_u(&p.username);
+            }
+            for m in self.cloud_messages.iter().rev() {
+                add_u(&m.sender_name);
+            }
+            mention_candidates.truncate(6);
+        }
+
         // Strictly reserve bottom height for composer + optional drawers so the input bar NEVER clips below the viewport
         let reply_h = if self.cloud_reply_to.is_some() { 34.0 } else { 0.0 };
+        let mention_h = if !mention_candidates.is_empty() { 34.0 } else { 0.0 };
         let drawer_h = if self.cloud_emoji_open {
             116.0
         } else if self.cloud_ore_picker_open {
@@ -1092,15 +1214,50 @@ impl App {
         };
         let composer_h = 60.0_f32;
         let frame_overhead = 32.0_f32;
-        let feed_h = (ui.available_height() - composer_h - reply_h - drawer_h - frame_overhead)
+        let feed_h = (ui.available_height()
+            - composer_h
+            - reply_h
+            - mention_h
+            - drawer_h
+            - frame_overhead)
             .max(120.0);
 
         let mut reply_click: Option<(String, String, String)> = None;
         let mut jump_click: Option<String> = None;
+        let mut profile_click: Option<String> = None;
         let mut delete_click: Option<String> = None;
         let mut join_room_click: Option<String> = None;
         let mut join_duel_click: Option<String> = None;
 
+        // Pre-resolve circular PPs for all senders in this chat
+        let own_av_tex = if let Some(ore_name) = self.save.profile_avatar.strip_prefix("ore:") {
+            self.icons.get(ore_name).cloned()
+        } else {
+            self.avatar_texture.clone()
+        };
+        let mut sender_av_srcs: HashMap<String, String> = HashMap::new();
+        for m in &self.cloud_messages {
+            if m.sender_id != self.save.cloud_user_id && !sender_av_srcs.contains_key(&m.sender_id)
+            {
+                if let Some(p) = self.cloud_profile_cache.get(&m.sender_id) {
+                    if !p.avatar_url.is_empty() {
+                        sender_av_srcs.insert(m.sender_id.clone(), p.avatar_url.clone());
+                    }
+                }
+            }
+        }
+        let mut sender_pps: HashMap<String, Option<egui::TextureHandle>> = HashMap::new();
+        sender_pps.insert(self.save.cloud_user_id.clone(), own_av_tex);
+        for (uid, src) in sender_av_srcs {
+            let tex = self.resolve_profile_avatar(ctx, &src);
+            sender_pps.insert(uid, tex);
+        }
+
+        let my_ping = format!(
+            "@{}",
+            self.save.cloud_username.trim().trim_start_matches('@')
+        )
+        .to_lowercase();
         let jump_target = self.cloud_chat_jump_to.clone();
         let highlight_id = self.cloud_chat_highlight.as_ref().map(|(id, _)| id.clone());
         let mut jumped = false;
@@ -1203,6 +1360,9 @@ impl App {
                                     (None, None, m.body.as_str())
                                 };
 
+                            let pings_me = !is_me
+                                && my_ping.len() > 1
+                                && main_body.to_lowercase().contains(&my_ping);
                             let layout = if is_me {
                                 Layout::right_to_left(Align::TOP)
                             } else {
@@ -1210,13 +1370,15 @@ impl App {
                             };
                             let row_resp = ui.with_layout(layout, |ui| {
                                 let fill_col = if is_highlighted {
-                                    t::gold().gamma_multiply(0.24)
+                                    t::gold().gamma_multiply(0.26)
+                                } else if pings_me {
+                                    t::gold().gamma_multiply(0.15)
                                 } else if is_me {
                                     t::accent().gamma_multiply(0.16)
                                 } else {
                                     t::raised()
                                 };
-                                let stroke_col = if is_highlighted {
+                                let stroke_col = if is_highlighted || pings_me {
                                     t::gold()
                                 } else if is_me {
                                     t::accent().gamma_multiply(0.45)
@@ -1226,7 +1388,11 @@ impl App {
                                 Frame::new()
                                     .fill(fill_col)
                                     .stroke(Stroke::new(
-                                        if is_highlighted { 1.8_f32 } else { 1.0_f32 },
+                                        if is_highlighted || pings_me {
+                                            1.6_f32
+                                        } else {
+                                            1.0_f32
+                                        },
                                         stroke_col,
                                     ))
                                     .corner_radius(CornerRadius::same(12))
@@ -1278,38 +1444,54 @@ impl App {
                                                 ui.add_space(4.0);
                                             }
 
-                                            // Sender header + mini avatar monogram + timestamp + actions
+                                            // Sender header + real circular PP + clickable @username + timestamp + actions
                                             ui.horizontal(|ui| {
-                                                let initial: String = m
-                                                    .sender_name
-                                                    .chars()
-                                                    .next()
-                                                    .unwrap_or('?')
-                                                    .to_uppercase()
-                                                    .collect();
-                                                let (av_r, _) = ui.allocate_exact_size(
-                                                    egui::vec2(20.0, 20.0),
-                                                    egui::Sense::hover(),
-                                                );
                                                 let av_col = if is_me { t::accent() } else { t::gold() };
-                                                ui.painter().circle_filled(
-                                                    av_r.center(),
-                                                    10.0,
-                                                    av_col.gamma_multiply(0.24),
+                                                let (av_r, av_resp) = ui.allocate_exact_size(
+                                                    egui::vec2(24.0, 24.0),
+                                                    egui::Sense::click(),
                                                 );
-                                                ui.painter().text(
-                                                    av_r.center(),
-                                                    egui::Align2::CENTER_CENTER,
-                                                    &initial,
-                                                    FontId::proportional(10.5),
+                                                let pp_tex = sender_pps
+                                                    .get(&m.sender_id)
+                                                    .and_then(|o| o.as_ref());
+                                                badges::paint_avatar(
+                                                    ui,
+                                                    av_r,
+                                                    pp_tex,
+                                                    &m.sender_name,
                                                     av_col,
                                                 );
-                                                ui.label(
-                                                    RichText::new(format!("@{}", m.sender_name))
-                                                        .size(12.0)
-                                                        .strong()
-                                                        .color(av_col),
-                                                );
+                                                let name_resp = ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            RichText::new(format!(
+                                                                "@{}",
+                                                                m.sender_name
+                                                            ))
+                                                            .size(12.0)
+                                                            .strong()
+                                                            .color(av_col),
+                                                        )
+                                                        .frame(false),
+                                                    )
+                                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                    .on_hover_text("View full profile");
+                                                if av_resp
+                                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                    .on_hover_text("View full profile")
+                                                    .clicked()
+                                                    || name_resp.clicked()
+                                                {
+                                                    profile_click = Some(m.sender_id.clone());
+                                                }
+                                                if pings_me {
+                                                    ui.label(
+                                                        RichText::new("🔔 Ping")
+                                                            .size(10.0)
+                                                            .strong()
+                                                            .color(t::gold()),
+                                                    );
+                                                }
                                                 if !time_hhmm.is_empty() {
                                                     ui.label(
                                                         RichText::new(time_hhmm)
@@ -1385,6 +1567,21 @@ impl App {
         if jumped {
             self.cloud_chat_jump_to = None;
         }
+        if let Some(uid) = profile_click {
+            if uid == self.save.cloud_user_id {
+                self.page = Page::Profile;
+                return;
+            }
+            if let Some(cached) = self.cloud_profile_cache.get(&uid).cloned() {
+                self.cloud_view_profile = Some(cached);
+            }
+            cloud::spawn_fetch_profile_by_id(
+                self.cloud_session(),
+                uid,
+                self.cloud_tx.clone(),
+                ctx.clone(),
+            );
+        }
         if let Some(tid) = jump_click {
             self.cloud_chat_jump_to = Some(tid.clone());
             self.cloud_chat_highlight = Some((tid, Instant::now() + Duration::from_secs(2)));
@@ -1408,6 +1605,30 @@ impl App {
         if let Some(code) = join_duel_click {
             self.join_duel_room_by_code(ctx, code);
             return;
+        }
+
+        // @mention autocomplete bar
+        if !mention_candidates.is_empty() {
+            ui.add_space(4.0);
+            Frame::new()
+                .fill(t::raised())
+                .stroke(Stroke::new(1.0_f32, t::gold().gamma_multiply(0.45)))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::symmetric(10, 4))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("🔔 Ping:").size(11.5).color(t::gold()));
+                        for uname in &mention_candidates {
+                            if ui.small_button(format!("@{uname}")).clicked() {
+                                if let Some(at_pos) = self.cloud_chat_input.rfind('@') {
+                                    self.cloud_chat_input.truncate(at_pos);
+                                }
+                                self.cloud_chat_input.push_str(&format!("@{uname} "));
+                            }
+                        }
+                    });
+                });
         }
 
         // Reply banner
@@ -1618,6 +1839,7 @@ impl App {
 
         let fset: HashSet<String> = prof.completed_keys.iter().cloned().collect();
         let world_list = worlds(&self.data);
+        let all_layers = layers(&self.data, "All");
         let (done, total) = progress(&self.data.ores, &fset, None, None);
         let earned_worlds: Vec<String> = world_list
             .iter()
@@ -1627,165 +1849,293 @@ impl App {
             })
             .cloned()
             .collect();
-        let earned_layers: Vec<(String, String)> = layers(&self.data, "All")
-            .into_iter()
+        let earned_layers: Vec<(String, String)> = all_layers
+            .iter()
             .filter(|(w, l)| {
                 let (d, tt) = progress(&self.data.ores, &fset, Some(w), Some(l));
                 tt > 0 && d == tt
             })
+            .cloned()
             .collect();
         let title_info = badges::player_title(
             earned_worlds.len(),
             world_list.len(),
             earned_layers.len(),
         );
-        let rank = title_info.name;
         let pct = (ratio(done, total) * 100.0).round() as usize;
+        let ptheme = badges::profile_theme(if prof.profile_theme.is_empty() {
+            "cobalt"
+        } else {
+            &prof.profile_theme
+        });
+        let avatar_tex = self.resolve_profile_avatar(ctx, &prof.avatar_url);
+        let handle = format!("@{}", prof.username.trim().trim_start_matches('@'));
+        let show_separate_display = !prof.display_name.trim().is_empty()
+            && !prof
+                .display_name
+                .trim()
+                .trim_start_matches('@')
+                .eq_ignore_ascii_case(prof.username.trim().trim_start_matches('@'));
 
         let modal = egui::Modal::new(egui::Id::new("friend-profile-modal"))
-            .frame(t::card().inner_margin(Margin::same(20)))
+            .frame(t::card().inner_margin(Margin::same(16)))
             .show(ctx, |ui| {
-                let mw = 500.0_f32;
+                let mw = 660.0_f32;
                 ui.set_min_width(mw);
                 ui.set_max_width(mw);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("@{}'s Profile", prof.username))
-                            .size(18.0)
-                            .strong()
-                            .color(t::text()),
-                    );
-                    let pill_resp = Frame::new()
-                        .fill(t::accent().gamma_multiply(0.20))
-                        .corner_radius(CornerRadius::same(255))
-                        .inner_margin(Margin::symmetric(8, 2))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new(rank)
-                                    .size(11.0)
-                                    .strong()
-                                    .color(t::accent()),
-                            );
-                        })
-                        .response;
-                    pill_resp.on_hover_text(format!(
-                        "{} — {}\nRequirement: {}",
-                        title_info.name, title_info.description, title_info.requirement
-                    ));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Close").clicked() {
-                            close = true;
+                ScrollArea::vertical()
+                    .id_salt("friend-full-profile-scroll")
+                    .max_height(600.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        // Full Discord-style Profile Banner Card (same as own Profile)
+                        Frame::new()
+                            .fill(ptheme.card_tint)
+                            .stroke(Stroke::new(1.5_f32, ptheme.border))
+                            .corner_radius(CornerRadius::same(12))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                let card_w = ui.available_width();
+                                let (banner_rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(card_w, 60.0),
+                                    egui::Sense::hover(),
+                                );
+                                badges::paint_profile_banner(ui, banner_rect, 12, ptheme);
+
+                                Frame::new()
+                                    .inner_margin(Margin::symmetric(18, 14))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            let (av_rect, _) = ui.allocate_exact_size(
+                                                egui::Vec2::splat(72.0),
+                                                egui::Sense::hover(),
+                                            );
+                                            badges::paint_avatar(
+                                                ui,
+                                                av_rect,
+                                                avatar_tex.as_ref(),
+                                                &prof.username,
+                                                ptheme.accent,
+                                            );
+                                            ui.add_space(12.0);
+                                            ui.vertical(|ui| {
+                                                ui.horizontal_wrapped(|ui| {
+                                                    let heading = if show_separate_display {
+                                                        prof.display_name.clone()
+                                                    } else {
+                                                        handle.clone()
+                                                    };
+                                                    ui.label(
+                                                        RichText::new(&heading)
+                                                            .size(20.0)
+                                                            .strong()
+                                                            .color(egui::Color32::from_rgb(
+                                                                238, 240, 245,
+                                                            )),
+                                                    );
+                                                    if show_separate_display {
+                                                        ui.label(
+                                                            RichText::new(&handle)
+                                                                .size(13.0)
+                                                                .color(egui::Color32::from_rgb(
+                                                                    156, 166, 184,
+                                                                )),
+                                                        );
+                                                    }
+                                                    let pill_resp = Frame::new()
+                                                        .fill(ptheme.accent.gamma_multiply(0.20))
+                                                        .corner_radius(CornerRadius::same(255))
+                                                        .inner_margin(Margin::symmetric(8, 2))
+                                                        .show(ui, |ui| {
+                                                            ui.label(
+                                                                RichText::new(title_info.name)
+                                                                    .size(11.0)
+                                                                    .strong()
+                                                                    .color(ptheme.accent),
+                                                            );
+                                                        })
+                                                        .response;
+                                                    pill_resp.on_hover_text(format!(
+                                                        "{} — {}\nRequirement: {}",
+                                                        title_info.name,
+                                                        title_info.description,
+                                                        title_info.requirement
+                                                    ));
+                                                    if !prof.active_title.is_empty() {
+                                                        Frame::new()
+                                                            .fill(t::gold().gamma_multiply(0.18))
+                                                            .corner_radius(CornerRadius::same(255))
+                                                            .inner_margin(Margin::symmetric(8, 2))
+                                                            .show(ui, |ui| {
+                                                                ui.label(
+                                                                    RichText::new(&prof.active_title)
+                                                                        .size(11.0)
+                                                                        .strong()
+                                                                        .color(t::gold()),
+                                                                );
+                                                            });
+                                                    }
+                                                });
+                                                ui.label(
+                                                    RichText::new(title_info.description)
+                                                        .size(11.5)
+                                                        .italics()
+                                                        .color(egui::Color32::from_rgb(
+                                                            156, 166, 184,
+                                                        )),
+                                                );
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "{done}/{total} blocks ({pct}%) · {} world(s) · {} layer(s)",
+                                                        earned_worlds.len(),
+                                                        earned_layers.len()
+                                                    ))
+                                                    .size(12.0)
+                                                    .color(egui::Color32::from_rgb(176, 182, 194)),
+                                                );
+
+                                                if !prof.favorite_ores.is_empty() {
+                                                    ui.add_space(6.0);
+                                                    ui.horizontal_wrapped(|ui| {
+                                                        ui.spacing_mut().item_spacing =
+                                                            egui::vec2(6.0, 4.0);
+                                                        for ore_name in &prof.favorite_ores {
+                                                            Frame::new()
+                                                                .fill(egui::Color32::from_rgb(
+                                                                    14, 16, 21,
+                                                                ))
+                                                                .stroke(Stroke::new(
+                                                                    1.0_f32,
+                                                                    ptheme
+                                                                        .border
+                                                                        .gamma_multiply(0.45),
+                                                                ))
+                                                                .corner_radius(CornerRadius::same(
+                                                                    6,
+                                                                ))
+                                                                .inner_margin(Margin::symmetric(
+                                                                    6, 3,
+                                                                ))
+                                                                .show(ui, |ui| {
+                                                                    ui.horizontal(|ui| {
+                                                                        t::ore_icon(
+                                                                            ui,
+                                                                            &self.icons,
+                                                                            ore_name,
+                                                                            16.0,
+                                                                        );
+                                                                        ui.label(
+                                                                            RichText::new(ore_name)
+                                                                                .size(11.5)
+                                                                                .color(t::text()),
+                                                                        );
+                                                                    });
+                                                                });
+                                                        }
+                                                    });
+                                                }
+                                            });
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::TOP),
+                                                |ui| {
+                                                    if ui.button("Close").clicked() {
+                                                        close = true;
+                                                    }
+                                                },
+                                            );
+                                        });
+                                    });
+                            });
+
+                        ui.add_space(10.0);
+                        // Stat tiles (same style as own Profile)
+                        let mut tiles: Vec<(&str, String)> = vec![
+                            ("Blocks Obtained", format!("{done} / {total} ({pct}%)")),
+                            ("Globals", prof.globals_count.to_string()),
+                            (
+                                "World Badges",
+                                format!("{} / {}", earned_worlds.len(), world_list.len()),
+                            ),
+                            (
+                                "Layer Badges",
+                                format!("{} / {}", earned_layers.len(), all_layers.len()),
+                            ),
+                        ];
+                        if !prof.rarest_drop.is_empty() {
+                            tiles.push(("Rarest Ore", prof.rarest_drop.clone()));
                         }
-                    });
-                });
-                ui.label(
-                    RichText::new(title_info.description)
-                        .size(11.5)
-                        .italics()
-                        .color(t::muted()),
-                );
-                if !prof.display_name.is_empty() && prof.display_name != prof.username {
-                    ui.label(
-                        RichText::new(&prof.display_name)
-                            .size(12.5)
-                            .color(t::muted()),
-                    );
-                }
-                ui.add_space(10.0);
+                        if prof.blocks_mined > 0 {
+                            tiles.push(("Blocks Mined", format_u64_grouped(prof.blocks_mined)));
+                        }
+                        let (cols, tw) = pages::grid(ui.available_width(), 185.0, 8.0);
+                        for chunk in tiles.chunks(cols) {
+                            ui.horizontal(|ui| {
+                                for (label, value) in chunk {
+                                    t::stat_tile(ui, label, value, tw - 2.0);
+                                }
+                            });
+                            ui.add_space(6.0);
+                        }
 
-                // Progress bar
-                t::card().inner_margin(Margin::same(12)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(format!("{done} / {total} blocks ({pct}%)"))
-                                .size(14.0)
-                                .strong()
-                                .color(t::text()),
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        // Badges card
+                        ui.add_space(4.0);
+                        t::card().inner_margin(Margin::same(12)).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
                             ui.label(
-                                RichText::new(format!(
-                                    "{} world(s) · {} layer(s)",
-                                    earned_worlds.len(),
-                                    earned_layers.len()
-                                ))
-                                .size(12.0)
-                                .color(t::muted()),
+                                RichText::new("WORLD & LAYER BADGES")
+                                    .size(10.5)
+                                    .strong()
+                                    .color(ptheme.accent),
                             );
-                        });
-                    });
-                    ui.add_space(6.0);
-                    t::progress_bar(ui, ratio(done, total), t::accent());
-                });
-
-                if !prof.rarest_drop.is_empty() {
-                    ui.add_space(8.0);
-                    t::card().inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(
-                            RichText::new("RAREST FIND")
-                                .size(10.5)
-                                .strong()
-                                .color(t::gold()),
-                        );
-                        ui.label(
-                            RichText::new(&prof.rarest_drop)
-                                .size(14.0)
-                                .strong()
-                                .color(t::text()),
-                        );
-                    });
-                }
-
-                ui.add_space(8.0);
-                t::card().inner_margin(Margin::same(12)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(
-                        RichText::new("BADGES")
-                            .size(10.5)
-                            .strong()
-                            .color(t::accent()),
-                    );
-                    ui.add_space(6.0);
-                    if earned_worlds.is_empty() && earned_layers.is_empty() {
-                        ui.label(
-                            RichText::new("No badges unlocked yet.")
-                                .size(12.0)
-                                .color(t::faint()),
-                        );
-                    } else {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(6.0, 5.0);
-                            for w in &earned_worlds {
-                                let (r, resp) = ui.allocate_exact_size(
-                                    egui::Vec2::splat(30.0),
-                                    egui::Sense::hover(),
+                            ui.add_space(6.0);
+                            if earned_worlds.is_empty() && earned_layers.is_empty() {
+                                ui.label(
+                                    RichText::new("No badges unlocked yet.")
+                                        .size(12.0)
+                                        .color(t::faint()),
                                 );
-                                badges::paint_world_badge(ui, r, w, true);
-                                resp.on_hover_text(format!("World Badge · {w}"));
-                            }
-                            for (w, l) in &earned_layers {
-                                let (r, resp) = ui.allocate_exact_size(
-                                    egui::Vec2::splat(24.0),
-                                    egui::Sense::hover(),
-                                );
-                                badges::paint_layer_badge(ui, r, w, l, true);
-                                resp.on_hover_text(format!("Layer Badge · {l} ({w})"));
+                            } else {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 5.0);
+                                    for w in &earned_worlds {
+                                        let (r, resp) = ui.allocate_exact_size(
+                                            egui::Vec2::splat(32.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        badges::paint_world_badge(ui, r, w, true);
+                                        resp.on_hover_text(format!(
+                                            "World Badge · {}",
+                                            display_world(w)
+                                        ));
+                                    }
+                                    if !earned_worlds.is_empty() && !earned_layers.is_empty() {
+                                        ui.separator();
+                                    }
+                                    for (w, l) in &earned_layers {
+                                        let (r, resp) = ui.allocate_exact_size(
+                                            egui::Vec2::splat(24.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        badges::paint_layer_badge(ui, r, w, l, true);
+                                        resp.on_hover_text(format!(
+                                            "Layer Badge · {l} ({})",
+                                            display_world(w)
+                                        ));
+                                    }
+                                });
                             }
                         });
-                    }
-                });
 
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    if t::primary_button(ui, "Compare Collections").clicked() {
-                        open_compare = true;
-                    }
-                    if ui.button("Send Message").clicked() {
-                        open_chat = true;
-                    }
-                });
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            if t::primary_button(ui, "Compare Collections").clicked() {
+                                open_compare = true;
+                            }
+                            if ui.button("Send Message").clicked() {
+                                open_chat = true;
+                            }
+                        });
+                    });
             });
 
         if open_compare {
@@ -1862,14 +2212,20 @@ impl App {
             .iter()
             .max_by(|a, b| a.rarity_value.total_cmp(&b.rarity_value))
         {
+            let best_cave = discord::extract_cave_from_rarity_text(&best.rarity_text);
+            let best_name = discord::format_drop_name(
+                &best.ore_name,
+                parse_variant_str(&best.variant),
+                best_cave.as_deref(),
+            );
             t::card().inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
                 ui.set_width(ui.available_width().min(660.0));
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("🏆 Group Rarest:").strong().color(t::gold()));
+                    ui.label(RichText::new("🏆 Group Rarest Ore:").strong().color(t::gold()));
                     ui.label(
                         RichText::new(format!(
                             "@{} — {} ({})",
-                            best.username, best.ore_name, best.rarity_text
+                            best.username, best_name, best.rarity_text
                         ))
                         .strong()
                         .color(t::text()),
@@ -1899,6 +2255,16 @@ impl App {
                     } else {
                         tier_color(&d.tier)
                     };
+                    let v = parse_variant_str(&d.variant);
+                    let cave = discord::extract_cave_from_rarity_text(&d.rarity_text);
+                    let is_ool = cave.is_some()
+                        && self
+                            .data
+                            .ores
+                            .iter()
+                            .find(|o| o.name.eq_ignore_ascii_case(&d.ore_name))
+                            .map(|o| !is_cave_exclusive_ore(o))
+                            .unwrap_or(false);
                     let resp = Frame::new()
                         .fill(t::card_bg())
                         .stroke(Stroke::new(1.0_f32, t::border()))
@@ -1922,12 +2288,11 @@ impl App {
                                                 .strong()
                                                 .color(t::accent()),
                                         );
-                                        let prefix = if d.variant == "Normal" || d.variant.is_empty() {
-                                            String::new()
-                                        } else {
-                                            format!("{} ", d.variant)
-                                        };
-                                        let title = format!("{prefix}{}", d.ore_name);
+                                        let title = discord::format_drop_name(
+                                            &d.ore_name,
+                                            v,
+                                            cave.as_deref(),
+                                        );
                                         if let Some((c1, c2)) = t::tier_gradient(&d.tier) {
                                             ui.label(t::gradient_layout_job(
                                                 &title,
@@ -1946,12 +2311,29 @@ impl App {
                                         if !d.tier.is_empty() {
                                             t::tier_badge(ui, &d.tier, tier_color(&d.tier));
                                         }
-                                        let v = parse_variant_str(&d.variant);
                                         if v != discord::Variant::Normal {
                                             t::variant_badge(ui, v);
                                         }
+                                        if is_ool {
+                                            Frame::new()
+                                                .fill(egui::Color32::from_rgb(245, 165, 55).gamma_multiply(0.18))
+                                                .corner_radius(CornerRadius::same(255))
+                                                .inner_margin(Margin::symmetric(7, 2))
+                                                .show(ui, |ui| {
+                                                    ui.label(
+                                                        RichText::new("Out of Layer")
+                                                            .size(10.5)
+                                                            .strong()
+                                                            .color(egui::Color32::from_rgb(245, 165, 55)),
+                                                    );
+                                                });
+                                        }
                                     });
-                                    let mut meta = format!("{}  ·  {}", d.rarity_text, d.world);
+                                    let mut meta = format!(
+                                        "{}  ·  {}",
+                                        d.rarity_text,
+                                        display_world(&d.world)
+                                    );
                                     if !d.dropped_at.is_empty() {
                                         meta.push_str(&format!(
                                             "  ·  {}",
@@ -2032,18 +2414,25 @@ impl App {
             return;
         }
 
-        if let Some(best) = globals
+        if let Some(best) = self
+            .cloud_group_drops
             .iter()
             .max_by(|a, b| a.rarity_value.total_cmp(&b.rarity_value))
         {
+            let best_cave = discord::extract_cave_from_rarity_text(&best.rarity_text);
+            let best_name = discord::format_drop_name(
+                &best.ore_name,
+                parse_variant_str(&best.variant),
+                best_cave.as_deref(),
+            );
             t::card().inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
                 ui.set_width(ui.available_width().min(720.0));
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("🏆 Rarest Global:").strong().color(t::gold()));
+                    ui.label(RichText::new("🏆 Rarest Ore:").strong().color(t::gold()));
                     ui.label(
                         RichText::new(format!(
                             "@{} — {} ({})",
-                            best.username, best.ore_name, best.rarity_text
+                            best.username, best_name, best.rarity_text
                         ))
                         .strong()
                         .color(t::text()),
@@ -2068,6 +2457,15 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 10.0;
                 for (idx, d) in globals.iter().enumerate() {
                     let variant = parse_variant_str(&d.variant);
+                    let cave = discord::extract_cave_from_rarity_text(&d.rarity_text);
+                    let is_ool = cave.is_some()
+                        && self
+                            .data
+                            .ores
+                            .iter()
+                            .find(|o| o.name.eq_ignore_ascii_case(&d.ore_name))
+                            .map(|o| !is_cave_exclusive_ore(o))
+                            .unwrap_or(false);
                     let stripe_grad = t::tier_gradient(&d.tier);
                     let stripe_col = if d.tier.is_empty() {
                         t::accent()
@@ -2094,12 +2492,11 @@ impl App {
                                     ui.vertical(|ui| {
                                         ui.spacing_mut().item_spacing.y = 2.0;
                                         ui.horizontal_wrapped(|ui| {
-                                            let prefix = match variant {
-                                                discord::Variant::Normal => "",
-                                                discord::Variant::Ionized => "Ionized ",
-                                                discord::Variant::Spectral => "Spectral ",
-                                            };
-                                            let full_title = format!("{prefix}{}", d.ore_name);
+                                            let full_title = discord::format_drop_name(
+                                                &d.ore_name,
+                                                variant,
+                                                cave.as_deref(),
+                                            );
                                             if let Some((c1, c2)) = t::tier_gradient(&d.tier) {
                                                 ui.label(t::gradient_layout_job(
                                                     &full_title,
@@ -2121,6 +2518,20 @@ impl App {
                                             if variant != discord::Variant::Normal {
                                                 t::variant_badge(ui, variant);
                                             }
+                                            if is_ool {
+                                                Frame::new()
+                                                    .fill(egui::Color32::from_rgb(245, 165, 55).gamma_multiply(0.18))
+                                                    .corner_radius(CornerRadius::same(255))
+                                                    .inner_margin(Margin::symmetric(7, 2))
+                                                    .show(ui, |ui| {
+                                                        ui.label(
+                                                            RichText::new("Out of Layer")
+                                                                .size(10.5)
+                                                                .strong()
+                                                                .color(egui::Color32::from_rgb(245, 165, 55)),
+                                                        );
+                                                    });
+                                            }
                                             Frame::new()
                                                 .fill(t::accent().gamma_multiply(0.14))
                                                 .corner_radius(CornerRadius::same(6))
@@ -2136,7 +2547,7 @@ impl App {
                                         });
                                         ui.horizontal_wrapped(|ui| {
                                             ui.label(
-                                                RichText::new(&d.world)
+                                                RichText::new(display_world(&d.world))
                                                     .size(12.5)
                                                     .color(t::muted()),
                                             );

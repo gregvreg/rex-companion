@@ -42,6 +42,9 @@ pub struct CloudProfile {
     pub activity: String,
     pub last_seen_at: String,
     pub active_title: String,
+    pub avatar_url: String,
+    pub profile_theme: String,
+    pub favorite_ores: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -137,6 +140,7 @@ pub struct BombRoomState {
     pub deathmatch_after_secs: u64,
     pub deathmatch_active: bool,
     pub match_started_ms: u64,
+    pub is_public: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -180,6 +184,7 @@ pub struct DuelRoomState {
     pub started_at_ms: u64,
     pub last_event: String,
     pub winner: String,
+    pub is_public: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -204,15 +209,18 @@ pub enum CloudEvent {
     NoCloudSave,
     FriendsLoaded(Vec<FriendEntry>),
     LeaderboardLoaded(Vec<CloudProfile>),
+    ProfileViewed(CloudProfile),
     MessagesLoaded(Vec<ChatMessage>),
     GroupDropsLoaded(Vec<GroupDrop>),
     ReactionsLoaded(Vec<DropReaction>),
     BombRoomJoined(BombRoom),
     BombRoomPolled(Option<BombRoom>),
     BombRoomError(String),
+    PublicBombRoomsLoaded(Vec<BombRoom>),
     DuelRoomJoined(DuelRoom),
     DuelRoomPolled(Option<DuelRoom>),
     DuelRoomError(String),
+    PublicDuelRoomsLoaded(Vec<DuelRoom>),
 }
 
 #[derive(Deserialize)]
@@ -589,7 +597,7 @@ pub fn spawn_upload_save(
             Some(&save_row),
             &tx,
         );
-        let prof_row_full = json!({
+        let prof_row_v24 = json!({
             "id": session.user_id,
             "username": profile_payload.username,
             "display_name": profile_payload.display_name,
@@ -604,19 +612,22 @@ pub fn spawn_upload_save(
             "bomb_multi_wins": profile_payload.bomb_multi_wins,
             "activity": profile_payload.activity,
             "active_title": profile_payload.active_title,
+            "avatar_url": profile_payload.avatar_url,
+            "profile_theme": profile_payload.profile_theme,
+            "favorite_ores": profile_payload.favorite_ores,
         });
         let res_prof = match authed_json(
             "POST",
             "/rest/v1/profiles",
             &mut session,
             Some("resolution=merge-duplicates"),
-            Some(&prof_row_full),
+            Some(&prof_row_v24),
             &tx,
         ) {
             Ok(v) => Ok(v),
             Err(_) => {
-                // Fallback if v2.2.0 profile columns have not been migrated yet
-                let prof_row_base = json!({
+                // Fallback if v2.4.0 profile columns have not been migrated yet
+                let prof_row_v22 = json!({
                     "id": session.user_id,
                     "username": profile_payload.username,
                     "display_name": profile_payload.display_name,
@@ -624,15 +635,43 @@ pub fn spawn_upload_save(
                     "completed_count": profile_payload.completed_count,
                     "total_count": profile_payload.total_count,
                     "rarest_drop": profile_payload.rarest_drop,
+                    "globals_count": profile_payload.globals_count,
+                    "rarest_value": profile_payload.rarest_value,
+                    "blocks_mined": profile_payload.blocks_mined,
+                    "bomb_solo_best": profile_payload.bomb_solo_best,
+                    "bomb_multi_wins": profile_payload.bomb_multi_wins,
+                    "activity": profile_payload.activity,
+                    "active_title": profile_payload.active_title,
                 });
-                authed_json(
+                match authed_json(
                     "POST",
                     "/rest/v1/profiles",
                     &mut session,
                     Some("resolution=merge-duplicates"),
-                    Some(&prof_row_base),
+                    Some(&prof_row_v22),
                     &tx,
-                )
+                ) {
+                    Ok(v) => Ok(v),
+                    Err(_) => {
+                        let prof_row_base = json!({
+                            "id": session.user_id,
+                            "username": profile_payload.username,
+                            "display_name": profile_payload.display_name,
+                            "completed_keys": profile_payload.completed_keys,
+                            "completed_count": profile_payload.completed_count,
+                            "total_count": profile_payload.total_count,
+                            "rarest_drop": profile_payload.rarest_drop,
+                        });
+                        authed_json(
+                            "POST",
+                            "/rest/v1/profiles",
+                            &mut session,
+                            Some("resolution=merge-duplicates"),
+                            Some(&prof_row_base),
+                            &tx,
+                        )
+                    }
+                }
             }
         };
         match (res_save, res_prof) {
@@ -1741,3 +1780,92 @@ pub fn spawn_leave_duel_room(
         ctx.request_repaint();
     });
 }
+
+pub fn spawn_fetch_public_bomb_rooms(
+    mut session: AuthSession,
+    tx: Sender<CloudEvent>,
+    ctx: eframe::egui::Context,
+) {
+    thread::spawn(move || {
+        let q = "/rest/v1/bomb_rooms?status=eq.lobby&select=code,host_id,status,state_json&order=updated_at.desc&limit=30";
+        if let Ok(val) = authed_json("GET", q, &mut session, None, None, &tx) {
+            let mut rooms: Vec<BombRoom> = val
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| serde_json::from_value::<BombRoom>(v.clone()).ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            // Auto-clean empty lobbies & keep only public lobbies with players
+            let mut public_rooms = Vec::new();
+            for r in rooms.drain(..) {
+                if r.state_json.players.is_empty() {
+                    let pq = format!("/rest/v1/bomb_rooms?code=eq.{}", url_encode(&r.code));
+                    let _ = authed_json("DELETE", &pq, &mut session, None, None, &tx);
+                } else if r.state_json.is_public {
+                    public_rooms.push(r);
+                }
+            }
+            let _ = tx.send(CloudEvent::PublicBombRoomsLoaded(public_rooms));
+            ctx.request_repaint();
+        }
+    });
+}
+
+pub fn spawn_fetch_public_duel_rooms(
+    mut session: AuthSession,
+    tx: Sender<CloudEvent>,
+    ctx: eframe::egui::Context,
+) {
+    thread::spawn(move || {
+        let q = "/rest/v1/duel_rooms?status=eq.lobby&select=code,host_id,status,state_json&order=updated_at.desc&limit=30";
+        if let Ok(val) = authed_json("GET", q, &mut session, None, None, &tx) {
+            let mut rooms: Vec<DuelRoom> = val
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| serde_json::from_value::<DuelRoom>(v.clone()).ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut public_rooms = Vec::new();
+            for r in rooms.drain(..) {
+                if r.state_json.players.is_empty() {
+                    let pq = format!("/rest/v1/duel_rooms?code=eq.{}", url_encode(&r.code));
+                    let _ = authed_json("DELETE", &pq, &mut session, None, None, &tx);
+                } else if r.state_json.is_public && r.state_json.players.len() < 2 {
+                    public_rooms.push(r);
+                }
+            }
+            let _ = tx.send(CloudEvent::PublicDuelRoomsLoaded(public_rooms));
+            ctx.request_repaint();
+        }
+    });
+}
+
+pub fn spawn_fetch_profile_by_id(
+    mut session: AuthSession,
+    user_id: String,
+    tx: Sender<CloudEvent>,
+    ctx: eframe::egui::Context,
+) {
+    thread::spawn(move || {
+        let q = format!(
+            "/rest/v1/profiles?id=eq.{}&select=*",
+            url_encode(user_id.trim())
+        );
+        if let Ok(val) = authed_json("GET", &q, &mut session, None, None, &tx) {
+            if let Some(prof) = val
+                .as_array()
+                .and_then(|a| a.first())
+                .cloned()
+                .and_then(|v| serde_json::from_value::<CloudProfile>(v).ok())
+            {
+                let _ = tx.send(CloudEvent::ProfileViewed(prof));
+                ctx.request_repaint();
+            }
+        }
+    });
+}
+

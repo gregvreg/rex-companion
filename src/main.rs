@@ -356,6 +356,9 @@ struct App {
     bomb_solo_started: Instant,
     bomb_solo_dm_active: bool,
     bomb_mp_match_started: Instant,
+    bomb_cfg_public: bool,
+    bomb_public_rooms: Vec<cloud::BombRoom>,
+    bomb_public_next_poll: Instant,
     bomb_hints_enabled: bool,
     bomb_last_recorded: String,
     bomb_solo_active: bool,
@@ -379,7 +382,15 @@ struct App {
     bomb_turn_started: Instant,
     bomb_timeout_sent_rev: u64,
     duel_quiz_kind: v22::DuelQuizKind,
+    duel_cfg_public: bool,
+    duel_public_rooms: Vec<cloud::DuelRoom>,
+    duel_public_next_poll: Instant,
     duel_room: Option<cloud::DuelRoom>,
+    peer_avatars: HashMap<String, egui::TextureHandle>,
+    peer_avatar_loading: HashSet<String>,
+    peer_avatar_tx: Sender<(String, Result<egui::ColorImage, String>)>,
+    peer_avatar_rx: Receiver<(String, Result<egui::ColorImage, String>)>,
+    cloud_profile_cache: HashMap<String, cloud::CloudProfile>,
     duel_join_code: String,
     duel_feedback: String,
     duel_joining: bool,
@@ -1506,6 +1517,7 @@ impl App {
         let (cloud_tx, cloud_rx) = mpsc::channel();
         let (update_tx, update_rx) = mpsc::channel();
         let (admin_tx, admin_rx) = mpsc::channel();
+        let (peer_avatar_tx, peer_avatar_rx) = mpsc::channel();
         let admin_bot_token = save.discord_bot_token.clone();
         let image_inflight = Arc::new(Mutex::new(HashSet::new()));
         let icon_jobs = Self::icon_jobs(&data, &save);
@@ -1671,6 +1683,9 @@ impl App {
             bomb_solo_started: Instant::now(),
             bomb_solo_dm_active: false,
             bomb_mp_match_started: Instant::now(),
+            bomb_cfg_public: true,
+            bomb_public_rooms: Vec::new(),
+            bomb_public_next_poll: Instant::now(),
             bomb_hints_enabled: true,
             bomb_last_recorded: String::new(),
             bomb_solo_active: false,
@@ -1694,7 +1709,15 @@ impl App {
             bomb_turn_started: Instant::now(),
             bomb_timeout_sent_rev: 0,
             duel_quiz_kind: v22::DuelQuizKind::WorldLayer,
+            duel_cfg_public: true,
+            duel_public_rooms: Vec::new(),
+            duel_public_next_poll: Instant::now(),
             duel_room: None,
+            peer_avatars: HashMap::new(),
+            peer_avatar_loading: HashSet::new(),
+            peer_avatar_tx,
+            peer_avatar_rx,
+            cloud_profile_cache: HashMap::new(),
             duel_join_code: String::new(),
             duel_feedback: String::new(),
             duel_joining: false,
@@ -2441,6 +2464,50 @@ impl App {
             ctx.request_repaint();
         });
     }
+    fn poll_peer_avatars(&mut self, ctx: &egui::Context) {
+        while let Ok((url, result)) = self.peer_avatar_rx.try_recv() {
+            self.peer_avatar_loading.remove(&url);
+            if let Ok(img) = result {
+                let tex = ctx.load_texture(
+                    format!("peer-av-{url}"),
+                    img,
+                    egui::TextureOptions::LINEAR,
+                );
+                self.peer_avatars.insert(url, tex);
+            }
+        }
+    }
+    fn resolve_profile_avatar(
+        &mut self,
+        ctx: &egui::Context,
+        avatar_src: &str,
+    ) -> Option<egui::TextureHandle> {
+        let trimmed = avatar_src.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Some(ore_name) = trimmed.strip_prefix("ore:") {
+            return self.icons.get(ore_name).cloned();
+        }
+        if let Some(tex) = self.peer_avatars.get(trimmed) {
+            return Some(tex.clone());
+        }
+        if (trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+            && !self.peer_avatar_loading.contains(trimmed)
+        {
+            let url = trimmed.to_owned();
+            self.peer_avatar_loading.insert(url.clone());
+            let tx = self.peer_avatar_tx.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let res = curl_bytes_with_referer(&url, "")
+                    .and_then(|bytes| badges::circular_avatar_image(&bytes));
+                let _ = tx.send((url, res));
+                ctx.request_repaint();
+            });
+        }
+        None
+    }
     fn poll_avatar(&mut self, ctx: &egui::Context) {
         while let Ok((source, res)) = self.avatar_rx.try_recv() {
             if source != self.avatar_loaded_source {
@@ -2819,6 +2886,7 @@ impl eframe::App for App {
         self.poll_workbook(ctx);
         self.poll_share();
         self.poll_avatar(ctx);
+        self.poll_peer_avatars(ctx);
         self.poll_discord(ctx);
         self.poll_admin_har();
         self.poll_cloud(ctx);
@@ -2906,6 +2974,19 @@ impl eframe::App for App {
     }
 }
 
+pub(crate) fn display_world(world: &str) -> String {
+    match world.trim().to_lowercase().as_str() {
+        "aesteria" | "se24" | "se24 • aesteria" => "SE24 • Aesteria".into(),
+        "caverna" | "w2" | "w2 • caverna" => "W2 • Caverna".into(),
+        "digita" | "w0" | "w0 • digita" => "W0 • Digita".into(),
+        "farlight" | "sw2" | "sw2 • farlight" => "SW2 • Farlight".into(),
+        "lucernia" | "wu24" | "wu24 • lucernia" => "WU24 • Lucernia".into(),
+        "luna refuge" | "sw1" | "sw1 • luna refuge" => "SW1 • Luna Refuge".into(),
+        "natura" | "w1" | "w1 • natura" => "W1 • Natura".into(),
+        _ => world.trim().to_owned(),
+    }
+}
+
 fn worlds(d: &GameData) -> Vec<String> {
     let mut v: Vec<_> = d.ores.iter().map(|o| o.world.clone()).collect();
     v.sort();
@@ -2928,6 +3009,9 @@ fn badge_layer(ore: &Ore) -> &str {
     } else {
         ore.layer.as_str()
     }
+}
+pub(crate) fn is_cave_exclusive_ore(ore: &Ore) -> bool {
+    badge_layer(ore) == "Cave Exclusive"
 }
 fn tier_rank(tier: &str) -> f64 {
     let lower = tier.trim().to_ascii_lowercase();

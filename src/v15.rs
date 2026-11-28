@@ -292,12 +292,7 @@ impl App {
                 }
                 if drop.rarity_value >= entry.3 {
                     entry.3 = drop.rarity_value;
-                    let vb = if drop.variant == discord::Variant::Normal {
-                        String::new()
-                    } else {
-                        format!("{} ", drop.variant.badge())
-                    };
-                    entry.2 = format!("{vb}{} ({})", drop.ore_name, drop.rarity_text);
+                    entry.2 = format!("{} ({})", drop.display_name(), drop.rarity_text);
                 }
                 drops_with_pickaxe += 1;
             }
@@ -610,7 +605,7 @@ impl App {
                     let w = if drop.world.is_empty() {
                         "Unknown".to_owned()
                     } else {
-                        drop.world.clone()
+                        display_world(&drop.world)
                     };
                     *world_counts.entry(w).or_insert(0) += 1;
                 }

@@ -299,7 +299,7 @@ fn paint_bomb_timer(
 
         ui.add_space(6.0);
         ui.label(
-            RichText::new(format!("{world}  ·  {layer}"))
+            RichText::new(format!("{}  ·  {layer}", display_world(world)))
                 .size(19.0)
                 .strong()
                 .color(t::text()),
@@ -860,6 +860,8 @@ impl App {
                 ui.add_space(12.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.add_enabled_ui(!self.bomb_joining, |ui| {
+                        t::toggle_chip(ui, &mut self.bomb_cfg_public, "🌐 Public Room");
+                        ui.add_space(6.0);
                         if t::primary_button(
                             ui,
                             if self.bomb_joining {
@@ -906,6 +908,7 @@ impl App {
                                     deathmatch_after_secs: self.bomb_cfg_dm_secs.clamp(30, 300),
                                     deathmatch_active: false,
                                     match_started_ms: 0,
+                                    is_public: self.bomb_cfg_public,
                                 },
                             };
                             self.bomb_joining = true;
@@ -949,6 +952,119 @@ impl App {
                         t::muted()
                     };
                     ui.label(RichText::new(&self.bomb_feedback).size(12.0).color(c));
+                }
+            });
+
+            // Auto-refresh public lobbies every 5s when focused
+            if ctx.input(|i| i.focused) && Instant::now() >= self.bomb_public_next_poll {
+                self.bomb_public_next_poll = Instant::now() + Duration::from_secs(5);
+                cloud::spawn_fetch_public_bomb_rooms(
+                    self.cloud_session(),
+                    self.cloud_tx.clone(),
+                    ctx.clone(),
+                );
+            }
+            ui.add_space(10.0);
+            t::card().inner_margin(Margin::same(14)).show(ui, |ui| {
+                ui.set_width((max_w - 30.0).max(240.0));
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "🌐 Public Lobbies ({})",
+                            self.bomb_public_rooms.len()
+                        ))
+                        .size(14.0)
+                        .strong()
+                        .color(t::text()),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.small_button("↻ Refresh").clicked() {
+                            self.bomb_public_next_poll = Instant::now() + Duration::from_secs(5);
+                            cloud::spawn_fetch_public_bomb_rooms(
+                                self.cloud_session(),
+                                self.cloud_tx.clone(),
+                                ctx.clone(),
+                            );
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                if self.bomb_public_rooms.is_empty() {
+                    ui.label(
+                        RichText::new("No public lobbies open right now — create one with 🌐 Public Room!")
+                            .size(12.0)
+                            .color(t::faint()),
+                    );
+                } else {
+                    let mut join_pub: Option<String> = None;
+                    for pr in &self.bomb_public_rooms {
+                        let host_name = pr
+                            .state_json
+                            .players
+                            .iter()
+                            .find(|p| p.user_id == pr.host_id)
+                            .or_else(|| pr.state_json.players.first())
+                            .map(|p| p.username.as_str())
+                            .unwrap_or("Host");
+                        let dm_txt = if pr.state_json.deathmatch_enabled {
+                            format!("☠️ DM {}s", pr.state_json.deathmatch_after_secs)
+                        } else {
+                            "No DM".into()
+                        };
+                        Frame::new()
+                            .fill(t::raised())
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(Margin::symmetric(10, 7))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("💣 @{}", host_name))
+                                            .size(13.0)
+                                            .strong()
+                                            .color(t::text()),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "· {} player(s) · {}s · {} ♥ · {}",
+                                            pr.state_json.players.len(),
+                                            pr.state_json.bomb_secs.clamp(5, 30),
+                                            pr.state_json.starting_lives.clamp(1, 5),
+                                            dm_txt
+                                        ))
+                                        .size(11.5)
+                                        .color(t::muted()),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if ui
+                                            .add_enabled(
+                                                !self.bomb_joining,
+                                                egui::Button::new(
+                                                    RichText::new("Join")
+                                                        .strong()
+                                                        .color(egui::Color32::from_rgb(16, 18, 22)),
+                                                )
+                                                .fill(t::accent()),
+                                            )
+                                            .clicked()
+                                        {
+                                            join_pub = Some(pr.code.clone());
+                                        }
+                                    });
+                                });
+                            });
+                        ui.add_space(4.0);
+                    }
+                    if let Some(code) = join_pub {
+                        self.bomb_joining = true;
+                        self.bomb_feedback = format!("Joining public room {code}…");
+                        cloud::spawn_join_bomb_room(
+                            self.cloud_session(),
+                            code,
+                            self.cloud_tx.clone(),
+                            ctx.clone(),
+                        );
+                    }
                 }
             });
             if !self.save.bomb_history.is_empty() {

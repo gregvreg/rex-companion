@@ -187,6 +187,11 @@ alter table public.profiles add column if not exists activity text not null defa
 alter table public.profiles add column if not exists last_seen_at timestamptz not null default now();
 alter table public.profiles add column if not exists active_title text not null default '';
 
+-- 7b. v2.4.0 Profile extensions (Avatar PP, Profile Theme & Favorite Ores)
+alter table public.profiles add column if not exists avatar_url text not null default '';
+alter table public.profiles add column if not exists profile_theme text not null default 'cobalt';
+alter table public.profiles add column if not exists favorite_ores text[] not null default '{}';
+
 -- 8. Drop reactions for Global Track & Group Tracker
 create table if not exists public.drop_reactions (
     drop_id text not null,

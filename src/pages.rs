@@ -74,13 +74,20 @@ fn nav_item_badge(ui: &mut Ui, selected: bool, label: &str, unread_badge: bool) 
 }
 
 fn filter_combo(ui: &mut Ui, id: &str, prefix: &str, value: &mut String, options: &[String]) {
+    let fmt = |v: &str| -> String {
+        if prefix == "World" && v != "All" {
+            display_world(v)
+        } else {
+            v.to_owned()
+        }
+    };
     egui::ComboBox::from_id_salt(id)
-        .selected_text(format!("{prefix} · {value}"))
-        .width(170.0)
+        .selected_text(format!("{prefix} · {}", fmt(value)))
+        .width(if prefix == "World" { 195.0 } else { 170.0 })
         .show_ui(ui, |ui| {
             ui.selectable_value(value, "All".into(), "All");
             for option in options {
-                ui.selectable_value(value, option.clone(), option);
+                ui.selectable_value(value, option.clone(), fmt(option));
             }
         });
 }
@@ -483,14 +490,7 @@ impl App {
             let (r_today, r_week, r_month, r_year) = self.rarest_drop_periods();
             let fmt_drop = |d: Option<&discord::DiscordDrop>| -> String {
                 match d {
-                    Some(drop) => {
-                        let b = if drop.variant == discord::Variant::Normal {
-                            String::new()
-                        } else {
-                            format!("{} ", drop.variant.badge())
-                        };
-                        format!("{b}{} ({})", drop.ore_name, drop.rarity_text)
-                    }
+                    Some(drop) => format!("{} ({})", drop.display_name(), drop.rarity_text),
                     None => "—".into(),
                 }
             };
@@ -990,12 +990,12 @@ impl App {
                     (
                         Page::Games,
                         "Minigames",
-                        "Play Higher or Lower & Memory Match",
+                        "Play Layer Bomb, Quiz Duel, Higher/Lower & Memory Match",
                     ),
                     (
                         Page::Settings,
                         "Settings",
-                        "Themes, fonts, Discord bot, workbook & updates",
+                        "Discord Tracker, Cloud Account, updates & backup",
                     ),
                 ];
                 let avail_w = ui.available_width();
@@ -1008,6 +1008,7 @@ impl App {
                                 .inner_margin(Margin::symmetric(14, 12))
                                 .show(ui, |ui| {
                                     ui.set_width((card_w - 30.0).max(120.0));
+                                    ui.set_min_height(56.0);
                                     ui.vertical(|ui| {
                                         ui.label(
                                             RichText::new(title)
@@ -1046,7 +1047,18 @@ impl App {
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     t::section(ui, "Release Logs");
-                    let logs: [(&str, &[&str]); 19] = [
+                    let logs: [(&str, &[&str]); 20] = [
+                        (
+                            "v2.4.0",
+                            &[
+                                "Cave Type & Out-of-Layer display: drops pulled in caves now always display their cave type (e.g. Cosmonolitus (Gilded Cave), Illusory Bubblegram (Elemental Cave)) and show an 'Out of Layer' badge whenever a non-cave-exclusive block is pulled in a cave.",
+                                "Global Track & Group Tracker upgrades: now display Rarest Ore (instead of Rarest Global), and always include Ionized / Spectral prefixes plus cave types on drop titles and rarest banners.",
+                                "Public Minigame Lobbies: host Public Layer Bomb & Quiz Duel lobbies and join open games in 1 click without needing a room code.",
+                                "Full Rich Profiles & Chat Avatars: circular player profile pictures (PPs) now appear in Chat & Friends, and clicking any player opens their full rich Profile (banner, theme, PP, @username, titles, stats, favorite blocks & badges).",
+                                "Chat @mentions & Pings: type @ to autocomplete players, highlight messages that ping you, and receive desktop notifications on @mentions.",
+                                "Official Full World Names everywhere: W0 • Digita, W1 • Natura, W2 • Caverna, SW1 • Luna Refuge, SW2 • Farlight, SE24 • Aesteria, WU24 • Lucernia, plus uniform Home shortcut card sizing.",
+                            ],
+                        ),
                         (
                             "v2.3.0",
                             &[
@@ -1606,7 +1618,7 @@ impl App {
                                 for row in range {
                                     let i = ids[row];
                                     let o = &self.data.ores[i];
-                                    let sub = format!("{} · {}", o.world, o.layer);
+                                    let sub = format!("{} · {}", display_world(&o.world), o.layer);
                                     let rarity = Self::rarity(o.rarity);
                                     let tier = displayed_tier(o);
                                     let resp = Row {
@@ -1740,7 +1752,10 @@ impl App {
                 t::tier_badge(ui, tier, tier_color(tier));
                 ui.add_space(10.0);
             }
-            ui.label(RichText::new(format!("{} · {}", o.world, o.layer)).color(t::muted()));
+            ui.label(
+                RichText::new(format!("{} · {}", display_world(&o.world), o.layer))
+                    .color(t::muted()),
+            );
         });
         ui.add_space(14.0);
 
@@ -1756,7 +1771,7 @@ impl App {
                     ("Base rarity", Self::rarity(o.rarity)),
                     ("Ionized", ionized),
                     ("Spectral", spectral),
-                    ("World", o.world.clone()),
+                    ("World", display_world(&o.world)),
                     ("Layer", o.layer.clone()),
                 ];
                 let ore_key = completion_key(&o.world, &o.name);
@@ -2067,7 +2082,7 @@ impl App {
                 ui.set_width(width - 30.0);
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(world).strong().color(t::text()));
+                        ui.label(RichText::new(display_world(world)).strong().color(t::text()));
                         if complete {
                             ui.label(RichText::new("✔").color(t::gold()));
                         }
@@ -2183,7 +2198,7 @@ impl App {
                                         ui.label(
                                             RichText::new(format!(
                                                 "{} · {} · {}",
-                                                o.world,
+                                                display_world(&o.world),
                                                 o.layer,
                                                 Self::rarity(o.rarity)
                                             ))
@@ -2589,11 +2604,11 @@ impl App {
                                 };
                                 ui.allocate_ui(egui::vec2(col_w, 54.0), |ui| {
                                     let sub = if let Some(ref ts) = obtained_str {
-                                        format!("{variant_tag}{} · {ts}", entry.world)
+                                        format!("{variant_tag}{} · {ts}", display_world(&entry.world))
                                     } else {
                                         format!(
                                             "{variant_tag}{} · {}",
-                                            entry.world,
+                                            display_world(&entry.world),
                                             entry.layers.join(" · ")
                                         )
                                     };
@@ -2889,12 +2904,16 @@ impl App {
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 2.0;
                             ui.horizontal_wrapped(|ui| {
-                                let prefix = match drop.variant {
-                                    discord::Variant::Normal => "",
-                                    discord::Variant::Ionized => "Ionized ",
-                                    discord::Variant::Spectral => "Spectral ",
-                                };
-                                let full_title = format!("{prefix}{}", drop.ore_name);
+                                let full_title = drop.display_name();
+                                let cave = drop.cave_label();
+                                let is_ool = cave.is_some()
+                                    && self
+                                        .data
+                                        .ores
+                                        .iter()
+                                        .find(|o| o.name.eq_ignore_ascii_case(&drop.ore_name))
+                                        .map(|o| !is_cave_exclusive_ore(o))
+                                        .unwrap_or(false);
                                 if let Some((c1, c2)) = t::tier_gradient(tier) {
                                     ui.label(t::gradient_layout_job(
                                         &full_title,
@@ -2916,6 +2935,21 @@ impl App {
                                 if drop.variant != discord::Variant::Normal {
                                     t::variant_badge(ui, drop.variant);
                                 }
+                                if is_ool {
+                                    let ool_col = Color32::from_rgb(245, 165, 55);
+                                    Frame::new()
+                                        .fill(ool_col.gamma_multiply(0.18))
+                                        .corner_radius(CornerRadius::same(255))
+                                        .inner_margin(Margin::symmetric(7, 2))
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new("Out of Layer")
+                                                    .size(10.5)
+                                                    .strong()
+                                                    .color(ool_col),
+                                            );
+                                        });
+                                }
                                 if ui
                                     .small_button("📸 Flex Card")
                                     .on_hover_text("Export a Discord-ready Global Flex Card image")
@@ -2925,7 +2959,11 @@ impl App {
                                 }
                             });
                             ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new(&drop.world).size(12.5).color(t::muted()));
+                                ui.label(
+                                    RichText::new(display_world(&drop.world))
+                                        .size(12.5)
+                                        .color(t::muted()),
+                                );
                                 if !drop.timestamp.is_empty() {
                                     ui.label(
                                         RichText::new(format!(
@@ -3548,14 +3586,9 @@ impl App {
             });
 
         ui.add_space(12.0);
-        let rarest_find = self.rarest_discord_drop().map(|d| {
-            let badge = if d.variant == discord::Variant::Normal {
-                String::new()
-            } else {
-                format!("{} ", d.variant.badge())
-            };
-            format!("{badge}{} ({})", d.ore_name, d.rarity_text)
-        });
+        let rarest_find = self
+            .rarest_discord_drop()
+            .map(|d| format!("{} ({})", d.display_name(), d.rarity_text));
         let mut tiles: Vec<(&str, String)> = vec![
             ("Blocks Obtained", format!("{done} / {total}")),
             ("Globals", self.count_globals().to_string()),
@@ -3566,7 +3599,7 @@ impl App {
             ),
         ];
         if let Some(rf) = rarest_find {
-            tiles.push(("Rarest Find", rf));
+            tiles.push(("Rarest Ore", rf));
         }
         let (cols, w) = grid(ui.available_width(), 175.0, 8.0);
         for chunk in tiles.chunks(cols) {
@@ -3582,14 +3615,7 @@ impl App {
             let (r_today, r_week, r_month, r_year) = self.rarest_drop_periods();
             let fmt_drop = |d: Option<&discord::DiscordDrop>| -> String {
                 match d {
-                    Some(drop) => {
-                        let b = if drop.variant == discord::Variant::Normal {
-                            String::new()
-                        } else {
-                            format!("{} ", drop.variant.badge())
-                        };
-                        format!("{b}{} ({})", drop.ore_name, drop.rarity_text)
-                    }
+                    Some(drop) => format!("{} ({})", drop.display_name(), drop.rarity_text),
                     None => "—".into(),
                 }
             };
@@ -3668,7 +3694,7 @@ impl App {
                                                 ui.add_space(8.0);
                                                 ui.vertical(|ui| {
                                                     ui.label(
-                                                        RichText::new(world)
+                                                        RichText::new(display_world(world))
                                                             .size(14.5)
                                                             .strong()
                                                             .color(if complete {
@@ -3719,7 +3745,12 @@ impl App {
                                     ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
                                 badges::paint_world_badge(ui, wrect, world, complete);
                                 ui.add_space(6.0);
-                                ui.label(RichText::new(world).size(16.0).strong().color(t::text()));
+                                ui.label(
+                                    RichText::new(display_world(world))
+                                        .size(16.0)
+                                        .strong()
+                                        .color(t::text()),
+                                );
                                 if complete {
                                     ui.label(
                                         RichText::new("✔ World completed").size(12.0).color(t::gold()),

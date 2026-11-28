@@ -49,6 +49,13 @@ impl DuelQuizKind {
             Self::Guesser => "guesser",
         }
     }
+    pub fn from_code(s: &str) -> Self {
+        match s {
+            "zoomed" => Self::Zoomed,
+            "guesser" => Self::Guesser,
+            _ => Self::WorldLayer,
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::WorldLayer => "World / Layer",
@@ -808,12 +815,7 @@ impl App {
                                         .color(t::gold()),
                                 );
                             }
-                            let prefix = match drop.variant {
-                                discord::Variant::Normal => "",
-                                discord::Variant::Ionized => "Ionized ",
-                                discord::Variant::Spectral => "Spectral ",
-                            };
-                            let title = format!("{prefix}{}", drop.ore_name);
+                            let title = drop.display_name();
                             if let Some((c1, c2)) = stripe_grad {
                                 ui.label(t::gradient_layout_job(
                                     &title,
@@ -838,7 +840,7 @@ impl App {
                                     t::variant_badge(ui, drop.variant);
                                 }
                                 ui.label(
-                                    RichText::new(&drop.world)
+                                    RichText::new(display_world(&drop.world))
                                         .size(13.0)
                                         .color(Color32::from_rgb(175, 182, 196)),
                                 );
@@ -1048,6 +1050,8 @@ impl App {
                 ui.add_space(12.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.add_enabled_ui(!self.duel_joining, |ui| {
+                        t::toggle_chip(ui, &mut self.duel_cfg_public, "🌐 Public Duel");
+                        ui.add_space(6.0);
                         if t::primary_button(
                             ui,
                             if self.duel_joining {
@@ -1086,6 +1090,7 @@ impl App {
                                         self.duel_quiz_kind.label()
                                     ),
                                     winner: String::new(),
+                                    is_public: self.duel_cfg_public,
                                 },
                             };
                             self.duel_joining = true;
@@ -1129,6 +1134,106 @@ impl App {
                         t::muted()
                     };
                     ui.label(RichText::new(&self.duel_feedback).size(12.0).color(c));
+                }
+            });
+
+            if ctx.input(|i| i.focused) && Instant::now() >= self.duel_public_next_poll {
+                self.duel_public_next_poll = Instant::now() + Duration::from_secs(5);
+                cloud::spawn_fetch_public_duel_rooms(
+                    self.cloud_session(),
+                    self.cloud_tx.clone(),
+                    ctx.clone(),
+                );
+            }
+            ui.add_space(10.0);
+            t::card().inner_margin(Margin::same(14)).show(ui, |ui| {
+                ui.set_width((max_w - 30.0).max(240.0));
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "🌐 Public Duels ({})",
+                            self.duel_public_rooms.len()
+                        ))
+                        .size(14.0)
+                        .strong()
+                        .color(t::text()),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.small_button("↻ Refresh").clicked() {
+                            self.duel_public_next_poll = Instant::now() + Duration::from_secs(5);
+                            cloud::spawn_fetch_public_duel_rooms(
+                                self.cloud_session(),
+                                self.cloud_tx.clone(),
+                                ctx.clone(),
+                            );
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                if self.duel_public_rooms.is_empty() {
+                    ui.label(
+                        RichText::new("No public duels open right now — create one with 🌐 Public Duel!")
+                            .size(12.0)
+                            .color(t::faint()),
+                    );
+                } else {
+                    let mut join_pub: Option<String> = None;
+                    for pr in &self.duel_public_rooms {
+                        let host_name = pr
+                            .state_json
+                            .players
+                            .first()
+                            .map(|p| p.username.as_str())
+                            .unwrap_or("Host");
+                        let qk = DuelQuizKind::from_code(&pr.state_json.quiz_kind).label();
+                        Frame::new()
+                            .fill(t::raised())
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(Margin::symmetric(10, 7))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("⚔️ @{}", host_name))
+                                            .size(13.0)
+                                            .strong()
+                                            .color(t::text()),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("· {qk} · 1/2"))
+                                            .size(11.5)
+                                            .color(t::muted()),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if ui
+                                            .add_enabled(
+                                                !self.duel_joining,
+                                                egui::Button::new(
+                                                    RichText::new("Join")
+                                                        .strong()
+                                                        .color(Color32::from_rgb(16, 18, 22)),
+                                                )
+                                                .fill(t::accent()),
+                                            )
+                                            .clicked()
+                                        {
+                                            join_pub = Some(pr.code.clone());
+                                        }
+                                    });
+                                });
+                            });
+                        ui.add_space(4.0);
+                    }
+                    if let Some(code) = join_pub {
+                        self.duel_joining = true;
+                        self.duel_feedback = format!("Joining public duel {code}…");
+                        cloud::spawn_join_duel_room(
+                            self.cloud_session(),
+                            code,
+                            self.cloud_tx.clone(),
+                            ctx.clone(),
+                        );
+                    }
                 }
             });
             return;
