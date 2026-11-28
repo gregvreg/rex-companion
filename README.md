@@ -11,7 +11,7 @@ Built with **Rust** and **egui** — comes with a bundled block spreadsheet so i
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-informational)
 ![UI](https://img.shields.io/badge/UI-egui%20%2F%20eframe-blue)
-![Version](https://img.shields.io/badge/Version-v2.2.3-blueviolet)
+![Version](https://img.shields.io/badge/Version-v2.3.0-blueviolet)
 
 </div>
 
@@ -37,20 +37,20 @@ Built with **Rust** and **egui** — comes with a bundled block spreadsheet so i
 | 🏠 **Home Dashboard** | Quick shortcuts to every section, in-app release changelog, and credits. |
 | 📚 **Encyclopedia** | Browse, search, and filter every block by world, rarity tier, and event. Resizable list/details split, large block artwork preview, recorded **Obtained on** timestamps, and keyboard shortcuts (`/` search, `↑`/`↓` navigate, `Space` toggle obtained). |
 | ✅ **Collection, Variants & Wishlist** | Responsive world & layer column grids (with **Cave Exclusive** grouping and `Obtained on` timestamps), **⚡ Ionized** & **🌌 Spectral** variant tracking, **★ Hunting Targets** (Wishlist), and **Best Layers to Hunt** recommendations. |
-| 🤖 **Tracker, Old Tracks & Analytics** | Multi-channel Discord bot sync (**Live Channel** + optional **`#old-tracker-<username>`** channel, up to **5,000 drops** with cross-channel deduplication & true date sorting: **Newest / Oldest / Rarest**), **🔊 Sound Alerts & special notifications** for Globals and Wishlist targets, Discord-style drop cards with **📸 Global Flex Card** export (PNG / Clipboard), **Globals Counter & Curve (Daily/Weekly)**, **Drops Timeline**, **⛏ Pickaxe Comparator**, and **Tier/World Breakdowns**. |
-| ☁️ **Social, Cloud & Leaderboards** | **Automatic Cloud Sync** (auto-upload, auto-download on launch, last sync date/time), **Real-Time Online Status & Activity** (`● Online`, *"In Layer Bomb"*, *"Last seen Xm ago"*), Friends & 1-click Compare, Chat with bubbles/replies/emojis/game invites, **🌍 Global Track** & **Group Tracker** with live **🔥 💀 🍀 👑 Reactions**, and **🏆 Global & Friends Leaderboards**. |
+| 🤖 **Tracker, Old Tracks & Analytics** | Dedicated personal Tracker with multi-channel Discord bot sync (**Live Channel** + optional **`#old-tracker-<username>`** channel, up to **5,000 drops** with cross-channel deduplication & true date sorting: **Newest / Oldest / Rarest**), **🔊 Sound Alerts & special notifications** for Globals and Wishlist targets, Discord-style drop cards with **📸 Global Flex Card** export (PNG / Clipboard), **Globals Counter & Curve (Daily/Weekly)**, **Drops Timeline**, **⛏ Pickaxe Comparator**, and **Tier/World Breakdowns**. |
+| 💬 **Social, Chat & Leaderboards** | Dedicated **Social** section (separate from Tracker & Cloud Settings) with **🔔 unread chat indicator** in the sidebar, Friends & 1-click Compare, real-time **Online Status & Activity**, redesigned **Chat** with avatars, categorized **Emoji Picker** (*Faces*, *REx*, *Hype*, *Fun*), clickable **`↗ Voir le message`** reply jumps with highlight, **🌍 Global Track** & **Group Tracker** with live **🔥 💀 🍀 👑 Reactions**, and **🏆 Global & Friends Leaderboards**. |
 | 🪪 **Profile, Titles, Goals & Badges** | Full-page scrolling Profile with `@username` handle, **Globals Counter**, auto-unlocked **🎖 Community Titles** & **Rank Titles** with full descriptions and unlock requirements, **🎯 Custom Goals & Challenges** with live progress bars, responsive wrapping **World & Layer Badges**, and Shareable Profile Cards. |
-| 🎮 **7 Minigames (incl. Online Layer Bomb & 1v1 Duel)** | **Layer Bomb** (*Classic*, *🔥 Hardcore* 1-life 8s Rare+, *💎 Tier Bomb*, toggleable *💡 Hints*, Multiplayer Match History), **⚔️ 1v1 Online Quiz Race Duel** (10 identical simultaneous questions in *World/Layer*, *Zoomed*, or *Rarity Guesser*), **Higher or Lower**, **Memory Match**, **Rarity Guesser**, **World / Layer Quiz**, and **Zoomed Quiz**. |
-| 🎨 **Themes, Fonts & Updates** | 17 App Themes (including 6 **REx Rarity Tier** themes), custom UI fonts, **Images & Performance** modes (*Classic*, *Static GIFs*, *No Images*), Backup & Restore, and **1-click in-place auto-updates** on both Linux and Windows (no installer wizard). |
+| 🎮 **7 Minigames (incl. Custom Layer Bomb & 1v1 Duel)** | **Layer Bomb** with **inline ghost autocomplete** across all blocks (type `vitri` → dimmed `ol` → Enter submits `Vitriol`), **Host-customizable match settings** (*Bomb Timer 5–30s*, *Starting Hearts 1–5*, toggleable *☠️ Deathmatch* setting all alive players to 1 ♥), automatic empty lobby deletion, **⚔️ 1v1 Online Quiz Race Duel**, **Higher or Lower**, **Memory Match**, **Rarity Guesser**, **World / Layer Quiz**, and **Zoomed Quiz**. |
+| 🎨 **Customization & Settings** | Dedicated **Customization** page for 17 **App Themes** (incl. 6 REx Rarity Tier themes), **Custom Fonts**, **Images & Performance** modes (*Classic*, *Static GIFs*, *No Images*), **Workbook (`.xlsx`)**, and **Wiki Icons** — plus a clean **Settings** page for **☁ Cloud Account & Sync**, **Discord Tracker**, **1-click in-place auto-updates**, and **Backup & Restore**. |
 
 ---
 
 ## ☁️ Social & Cloud (v2.0+)
 
-Open **Social & Cloud** in the sidebar to:
+Sign in under **Settings → ☁ Cloud Account & Sync**, then open **Social** in the sidebar to:
 - **Account & Automatic Cloud Sync**: Create an account or sign in — your progress automatically uploads to Supabase in the background whenever you make changes, automatically downloads every time you launch the app, and shows your **last cloud save date & time**. Your full save (`cloud_saves`) is strictly private via PostgreSQL Row Level Security (RLS).
 - **Friends & Live Presence**: Search and add friends by `@username`, see green **● Online** status & live activity (*"In Layer Bomb"*, *"Last seen 5m ago"*), inspect their **Profile, Titles & Badges**, or click **Compare**.
-- **Chat**: Talk in `# Global Chat` or private DMs with message bubbles, **Reply (`↩`)**, **Delete (`🗑`)**, an **Emoji Picker (`😀`)**, **Share Block (`💎`)** tags, and clickable **💣 Join Layer Bomb** / **⚔️ Join Quiz Duel** invites.
+- **Chat**: Talk in `# Global Chat` or private DMs with avatars, message bubbles, **Reply (`↩`)** with clickable **`↗ Voir le message`** jump-to-original-message & highlight, **Delete (`🗑`)**, a categorized **Emoji Picker (`😀`)**, **Share Block (`💎`)** tags, **🔔 unread notifications** in the sidebar, and clickable **💣 Join Layer Bomb** / **⚔️ Join Quiz Duel** invites.
 - **🌍 Global Track & Group Tracker**: Live community feed of all REx **Globals** tracked across everyone on the app, with **🔥 💀 🍀 👑 Reactions** in real time.
 - **🏆 Leaderboards**: Rank everyone or just your friends by **Completion %**, **Globals**, **Rarest Drop**, **Layer Bomb Solo**, **Layer Bomb Multi Wins**, or **Blocks Mined**.
 

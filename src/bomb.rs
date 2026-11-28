@@ -23,6 +23,7 @@ pub(super) enum BombRules {
     TierBomb,
 }
 
+#[allow(dead_code)]
 impl BombRules {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -312,28 +313,133 @@ fn paint_bomb_timer(
     });
 }
 
-fn hearts_str(lives: u8) -> String {
-    match lives {
-        0 => "💀".into(),
-        1 => "❤  🖤".into(),
-        _ => "❤  ❤".into(),
+fn hearts_str(lives: u8, max_lives: u8) -> String {
+    let max_l = max_lives.max(lives).clamp(1, 5);
+    if lives == 0 {
+        return "💀".into();
     }
+    let mut parts = Vec::with_capacity(max_l as usize);
+    for i in 0..max_l {
+        if i < lives {
+            parts.push("❤");
+        } else {
+            parts.push("🖤");
+        }
+    }
+    parts.join(" ")
+}
+
+/// Finds the closest block name among ALL blocks in the game (not only valid answers)
+/// whose name starts with `input` (case-insensitive).
+fn closest_block_suggestion(data: &GameData, input: &str) -> Option<String> {
+    let raw = input.trim_start();
+    if raw.is_empty() {
+        return None;
+    }
+    let needle = raw.to_lowercase();
+    let mut best: Option<&str> = None;
+    for ore in &data.ores {
+        let lower = ore.name.to_lowercase();
+        if lower.starts_with(&needle) {
+            match best {
+                None => best = Some(ore.name.as_str()),
+                Some(cur) => {
+                    if ore.name.len() < cur.len()
+                        || (ore.name.len() == cur.len() && ore.name.as_str() < cur)
+                    {
+                        best = Some(ore.name.as_str());
+                    }
+                }
+            }
+        }
+    }
+    best.map(str::to_owned)
+}
+
+/// Renders a singleline TextEdit with inline reduced-opacity ghost completion suffix.
+/// Pressing Enter or clicking Submit returns `Some(effective_guess)` where `effective_guess`
+/// is the full suggested block name when a suggestion is active.
+fn bomb_ghost_input(
+    ui: &mut Ui,
+    input: &mut String,
+    suggestion: Option<&str>,
+    width: f32,
+    focus: &mut bool,
+) -> Option<String> {
+    let mut submitted: Option<String> = None;
+    ui.horizontal(|ui| {
+        let resp = ui.add(
+            egui::TextEdit::singleline(input)
+                .desired_width(width)
+                .hint_text("Type a block name and press Enter…"),
+        );
+        if *focus {
+            resp.request_focus();
+            *focus = false;
+        }
+
+        // Paint inline ghost suffix in reduced opacity right after the typed text
+        if let Some(full) = suggestion {
+            let typed_chars = input.chars().count();
+            if typed_chars > 0 && full.to_lowercase().starts_with(&input.to_lowercase()) {
+                let suffix: String = full.chars().skip(typed_chars).collect();
+                if !suffix.is_empty() {
+                    let font_id = egui::TextStyle::Body.resolve(ui.style());
+                    let typed_w = ui.fonts(|f| {
+                        f.layout_no_wrap(input.clone(), font_id.clone(), egui::Color32::WHITE)
+                            .rect
+                            .width()
+                    });
+                    let pos = egui::pos2(resp.rect.left() + 4.0 + typed_w, resp.rect.center().y);
+                    if pos.x < resp.rect.right() - 6.0 {
+                        let clipped = ui.painter().with_clip_rect(resp.rect.shrink2(egui::vec2(4.0, 0.0)));
+                        clipped.text(
+                            pos,
+                            Align2::LEFT_CENTER,
+                            &suffix,
+                            font_id,
+                            t::text().gamma_multiply(0.35),
+                        );
+                    }
+                }
+                if resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Tab)) {
+                    *input = full.to_owned();
+                }
+            }
+        }
+
+        let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if t::primary_button(ui, "Submit").clicked() || enter {
+            let effective = if let Some(full) = suggestion {
+                if !input.trim().is_empty() {
+                    full.to_owned()
+                } else {
+                    input.clone()
+                }
+            } else {
+                input.clone()
+            };
+            submitted = Some(effective);
+        }
+    });
+    submitted
 }
 
 impl App {
     pub(super) fn start_solo_bomb(&mut self) {
-        let rules = self.bomb_rules;
-        let (w, l) = pick_bomb_target(&self.data, &[], rules);
-        let init_secs = rules.initial_secs() as f32;
+        let (w, l) = pick_bomb_target(&self.data, &[], BombRules::Classic);
+        let init_secs = self.bomb_cfg_secs.clamp(5, 30) as f32;
         self.bomb_solo_active = true;
         self.bomb_solo_over = false;
-        self.bomb_solo_lives = rules.initial_lives();
+        self.bomb_solo_lives = self.bomb_cfg_lives.clamp(1, 5);
         self.bomb_solo_score = 0;
         self.bomb_solo_world = w;
         self.bomb_solo_layer = l;
         self.bomb_solo_used.clear();
         self.bomb_solo_turn_secs = init_secs;
         self.bomb_solo_deadline = Instant::now() + Duration::from_secs_f32(init_secs);
+        self.bomb_solo_started = Instant::now();
+        self.bomb_solo_dm_active = false;
         self.bomb_input.clear();
         self.bomb_feedback.clear();
         self.bomb_focus_input = true;
@@ -341,7 +447,7 @@ impl App {
 
     pub(super) fn join_bomb_room_by_code(&mut self, ctx: &egui::Context, code: String) {
         if !self.cloud_logged_in() {
-            self.bomb_feedback = "✕ Sign in under Social & Cloud to play Multiplayer!".into();
+            self.bomb_feedback = "✕ Sign in under Settings → Cloud Account to play Multiplayer!".into();
             return;
         }
         let clean = code.trim().to_uppercase();
@@ -371,7 +477,6 @@ impl App {
         }
 
         let prev_mode = self.bomb_mode;
-        let prev_rules = self.bomb_rules;
         ui.horizontal_wrapped(|ui| {
             t::segmented(
                 ui,
@@ -379,16 +484,6 @@ impl App {
                 &[
                     (BombMode::Solo, "Solo Practice"),
                     (BombMode::Multiplayer, "Online Multiplayer"),
-                ],
-            );
-            ui.add_space(8.0);
-            t::segmented(
-                ui,
-                &mut self.bomb_rules,
-                &[
-                    (BombRules::Classic, "Classic"),
-                    (BombRules::Hardcore, "🔥 Hardcore"),
-                    (BombRules::TierBomb, "💎 Tier Bomb"),
                 ],
             );
             ui.add_space(6.0);
@@ -400,12 +495,6 @@ impl App {
             }
         });
         if self.bomb_mode != prev_mode {
-            self.bomb_feedback.clear();
-            self.bomb_input.clear();
-        }
-        if self.bomb_rules != prev_rules && self.bomb_mode == BombMode::Solo {
-            self.bomb_solo_active = false;
-            self.bomb_solo_over = false;
             self.bomb_feedback.clear();
             self.bomb_input.clear();
         }
@@ -431,10 +520,42 @@ impl App {
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new(
-                        "A REx Layer is shown — type any block from that layer before the bomb explodes! You have 2 lives (❤ ❤), no repeating blocks, and the timer gets faster as your streak grows.",
+                        "A REx Layer is shown — type any block from that layer before the bomb explodes! Ghost autocomplete suggests the closest block as you type (press Enter to submit it).",
                     )
                     .color(t::muted()),
                 );
+                ui.add_space(10.0);
+                Frame::new()
+                    .fill(t::sunken())
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        t::section(ui, "Match Settings");
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("⏱ Bomb Timer").size(12.5).color(t::muted()));
+                            ui.add(egui::Slider::new(&mut self.bomb_cfg_secs, 5..=30).suffix("s"));
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("♥ Starting Hearts").size(12.5).color(t::muted()));
+                            ui.add(egui::Slider::new(&mut self.bomb_cfg_lives, 1..=5).suffix(" ♥"));
+                        });
+                        ui.horizontal(|ui| {
+                            ui.checkbox(
+                                &mut self.bomb_cfg_dm_enabled,
+                                RichText::new("☠️ Deathmatch (sets alive lives to 1 ♥)").size(12.5),
+                            );
+                        });
+                        if self.bomb_cfg_dm_enabled {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("☠️ Deathmatch After").size(12.5).color(t::muted()));
+                                ui.add(
+                                    egui::Slider::new(&mut self.bomb_cfg_dm_secs, 30..=300)
+                                        .suffix("s"),
+                                );
+                            });
+                        }
+                    });
                 ui.add_space(12.0);
                 if t::primary_button(ui, "▶  Start Solo Match").clicked() {
                     self.start_solo_bomb();
@@ -444,6 +565,18 @@ impl App {
         }
 
         if self.bomb_solo_active && !self.bomb_solo_over {
+            // Check Solo Deathmatch trigger
+            if self.bomb_cfg_dm_enabled
+                && !self.bomb_solo_dm_active
+                && self.bomb_solo_started.elapsed().as_secs() >= self.bomb_cfg_dm_secs
+            {
+                self.bomb_solo_dm_active = true;
+                if self.bomb_solo_lives > 1 {
+                    self.bomb_solo_lives = 1;
+                }
+                self.bomb_feedback = "☠️ DEATHMATCH! Lives set to 1 ♥!".into();
+            }
+
             let now = Instant::now();
             if now >= self.bomb_solo_deadline {
                 self.bomb_solo_lives = self.bomb_solo_lives.saturating_sub(1);
@@ -462,7 +595,8 @@ impl App {
                         self.persist();
                     }
                 } else {
-                    let (w, l) = pick_bomb_target(&self.data, &self.bomb_solo_used, self.bomb_rules);
+                    let (w, l) =
+                        pick_bomb_target(&self.data, &self.bomb_solo_used, BombRules::Classic);
                     self.bomb_solo_world = w;
                     self.bomb_solo_layer = l;
                     self.bomb_solo_deadline =
@@ -490,10 +624,13 @@ impl App {
                     ui.set_width((max_w - 38.0).max(220.0));
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
-                            RichText::new(format!("Lives:  {}", hearts_str(self.bomb_solo_lives)))
-                                .size(15.0)
-                                .strong()
-                                .color(t::danger()),
+                            RichText::new(format!(
+                                "Lives:  {}",
+                                hearts_str(self.bomb_solo_lives, self.bomb_cfg_lives)
+                            ))
+                            .size(15.0)
+                            .strong()
+                            .color(t::danger()),
                         );
                         ui.add_space(10.0);
                         ui.label(
@@ -502,6 +639,26 @@ impl App {
                                 .strong()
                                 .color(t::accent()),
                         );
+                        if self.bomb_cfg_dm_enabled && !self.bomb_solo_over {
+                            ui.add_space(8.0);
+                            if self.bomb_solo_dm_active {
+                                ui.label(
+                                    RichText::new("☠️ DEATHMATCH")
+                                        .size(12.0)
+                                        .strong()
+                                        .color(t::danger()),
+                                );
+                            } else {
+                                let dm_rem = self
+                                    .bomb_cfg_dm_secs
+                                    .saturating_sub(self.bomb_solo_started.elapsed().as_secs());
+                                ui.label(
+                                    RichText::new(format!("☠️ DM in {}:{:02}", dm_rem / 60, dm_rem % 60))
+                                        .size(12.0)
+                                        .color(t::gold()),
+                                );
+                            }
+                        }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if t::danger_button(ui, "⏹ Quit").clicked() {
                                 self.bomb_solo_active = false;
@@ -525,7 +682,7 @@ impl App {
                         self.bomb_solo_turn_secs,
                         &self.bomb_solo_world,
                         &self.bomb_solo_layer,
-                        self.bomb_rules,
+                        BombRules::Classic,
                     );
                     ui.add_space(14.0);
 
@@ -551,24 +708,15 @@ impl App {
                             });
                         });
                     } else {
-                        let mut submitted_guess: Option<String> = None;
-                        ui.horizontal(|ui| {
-                            let w = (ui.available_width() - 90.0).max(140.0);
-                            let resp = ui.add(
-                                egui::TextEdit::singleline(&mut self.bomb_input)
-                                    .desired_width(w)
-                                    .hint_text("Type a block name and press Enter…"),
-                            );
-                            if self.bomb_focus_input {
-                                resp.request_focus();
-                                self.bomb_focus_input = false;
-                            }
-                            let enter =
-                                resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                            if t::primary_button(ui, "Submit").clicked() || enter {
-                                submitted_guess = Some(self.bomb_input.clone());
-                            }
-                        });
+                        let suggestion = closest_block_suggestion(&self.data, &self.bomb_input);
+                        let w = (ui.available_width() - 90.0).max(140.0);
+                        let mut submitted_guess = bomb_ghost_input(
+                            ui,
+                            &mut self.bomb_input,
+                            suggestion.as_deref(),
+                            w,
+                            &mut self.bomb_focus_input,
+                        );
                         if self.bomb_hints_enabled {
                             let hints = hint_suggestions(
                                 &self.data,
@@ -576,7 +724,7 @@ impl App {
                                 &self.bomb_solo_layer,
                                 &self.bomb_input,
                                 &self.bomb_solo_used,
-                                self.bomb_rules,
+                                BombRules::Classic,
                             );
                             if !hints.is_empty() {
                                 ui.add_space(4.0);
@@ -597,25 +745,19 @@ impl App {
                                 &self.bomb_solo_layer,
                                 &guess,
                                 &self.bomb_solo_used,
-                                self.bomb_rules,
+                                BombRules::Classic,
                             ) {
                                 Ok(ore) => {
                                     let name = ore.name.clone();
                                     self.bomb_solo_used.push(name.clone());
                                     self.bomb_solo_score += 1;
-                                    let min_s = if self.bomb_rules == BombRules::Hardcore {
-                                        5.0
-                                    } else {
-                                        7.0
-                                    };
-                                    self.bomb_solo_turn_secs = (self.bomb_rules.initial_secs()
-                                        as f32
-                                        - (self.bomb_solo_score as f32 * 0.25))
-                                        .max(min_s);
+                                    let base_s = self.bomb_cfg_secs.clamp(5, 30) as f32;
+                                    self.bomb_solo_turn_secs =
+                                        (base_s - (self.bomb_solo_score as f32 * 0.20)).max(5.0);
                                     let (nw, nl) = pick_bomb_target(
                                         &self.data,
                                         &self.bomb_solo_used,
-                                        self.bomb_rules,
+                                        BombRules::Classic,
                                     );
                                     self.bomb_solo_world = nw;
                                     self.bomb_solo_layer = nl;
@@ -669,12 +811,12 @@ impl App {
             t::card().inner_margin(Margin::same(18)).show(ui, |ui| {
                 ui.set_width(ui.available_width().min(540.0));
                 ui.label(
-                    RichText::new("Sign in under Social & Cloud to create or join Online Layer Bomb rooms with friends!")
+                    RichText::new("Sign in under Settings → Cloud Account to create or join Online Layer Bomb rooms with friends!")
                         .color(t::muted()),
                 );
                 ui.add_space(8.0);
-                if t::primary_button(ui, "Go to Social & Cloud").clicked() {
-                    self.page = Page::Social;
+                if t::primary_button(ui, "Go to Settings → Cloud").clicked() {
+                    self.page = Page::Settings;
                 }
             });
             return;
@@ -711,7 +853,7 @@ impl App {
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new(
-                        "Create a room to get an invite code & invite your friends directly via Chat, or join a friend's room with their code. 2 lives per player — last survivor wins!",
+                        "Create a room to customize Bomb Timer, Starting Hearts & Deathmatch rules, invite friends via Chat, or join with a 6-character code!",
                     )
                     .color(t::muted()),
                 );
@@ -734,17 +876,19 @@ impl App {
                             } else {
                                 self.save.cloud_username.clone()
                             };
+                            let init_lives = self.bomb_cfg_lives.clamp(1, 5);
+                            let init_secs = self.bomb_cfg_secs.clamp(5, 30);
                             let new_room = BombRoom {
                                 code: code.clone(),
                                 host_id: self.save.cloud_user_id.clone(),
                                 status: "lobby".into(),
                                 state_json: BombRoomState {
                                     rev: 1,
-                                    mode: self.bomb_rules.as_str().into(),
+                                    mode: "custom".into(),
                                     players: vec![BombPlayer {
                                         user_id: self.save.cloud_user_id.clone(),
                                         username: uname.clone(),
-                                        lives: self.bomb_rules.initial_lives(),
+                                        lives: init_lives,
                                         score: 0,
                                     }],
                                     turn_idx: 0,
@@ -752,13 +896,16 @@ impl App {
                                     current_layer: String::new(),
                                     used_ores: Vec::new(),
                                     turn_deadline_ms: 0,
-                                    turn_secs: self.bomb_rules.initial_secs(),
+                                    turn_secs: init_secs,
                                     round: 0,
-                                    last_event: format!(
-                                        "@{uname} created {} room {code}",
-                                        self.bomb_rules.label()
-                                    ),
+                                    last_event: format!("@{uname} created room {code}"),
                                     winner: String::new(),
+                                    starting_lives: init_lives,
+                                    bomb_secs: init_secs,
+                                    deathmatch_enabled: self.bomb_cfg_dm_enabled,
+                                    deathmatch_after_secs: self.bomb_cfg_dm_secs.clamp(30, 300),
+                                    deathmatch_active: false,
+                                    match_started_ms: 0,
                                 },
                             };
                             self.bomb_joining = true;
@@ -941,7 +1088,7 @@ impl App {
                                         ui.label(
                                             RichText::new(format!(
                                                 "{}  ·  {} pts",
-                                                hearts_str(pl.lives),
+                                                hearts_str(pl.lives, room.state_json.starting_lives),
                                                 pl.score
                                             ))
                                             .size(11.5)
@@ -959,6 +1106,124 @@ impl App {
                     ui.add_space(12.0);
 
                     if room.status == "lobby" {
+                        // Host-customizable Match Settings
+                        let dm_label = if room.state_json.deathmatch_enabled {
+                            format!("☠️ Deathmatch at {}s", room.state_json.deathmatch_after_secs)
+                        } else {
+                            "☠️ Deathmatch OFF".into()
+                        };
+                        Frame::new()
+                            .fill(t::sunken())
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(Margin::same(12))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                t::section(ui, "Match Settings");
+                                if is_host {
+                                    let mut cfg_changed = false;
+                                    let mut b_secs = room.state_json.bomb_secs.clamp(5, 30);
+                                    let mut s_lives = room.state_json.starting_lives.clamp(1, 5);
+                                    let mut dm_on = room.state_json.deathmatch_enabled;
+                                    let mut dm_secs =
+                                        room.state_json.deathmatch_after_secs.clamp(30, 300);
+
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new("⏱ Bomb Timer")
+                                                .size(12.5)
+                                                .color(t::muted()),
+                                        );
+                                        if ui
+                                            .add(egui::Slider::new(&mut b_secs, 5..=30).suffix("s"))
+                                            .changed()
+                                        {
+                                            cfg_changed = true;
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new("♥ Starting Hearts")
+                                                .size(12.5)
+                                                .color(t::muted()),
+                                        );
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut s_lives, 1..=5)
+                                                    .suffix(" ♥"),
+                                            )
+                                            .changed()
+                                        {
+                                            cfg_changed = true;
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        if ui
+                                            .checkbox(
+                                                &mut dm_on,
+                                                RichText::new(
+                                                    "☠️ Deathmatch (sets all alive players to 1 ♥)",
+                                                )
+                                                .size(12.5),
+                                            )
+                                            .changed()
+                                        {
+                                            cfg_changed = true;
+                                        }
+                                    });
+                                    if dm_on {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new("☠️ Deathmatch After")
+                                                    .size(12.5)
+                                                    .color(t::muted()),
+                                            );
+                                            if ui
+                                                .add(
+                                                    egui::Slider::new(&mut dm_secs, 30..=300)
+                                                        .suffix("s"),
+                                                )
+                                                .changed()
+                                            {
+                                                cfg_changed = true;
+                                            }
+                                        });
+                                    }
+                                    if cfg_changed {
+                                        self.bomb_cfg_secs = b_secs;
+                                        self.bomb_cfg_lives = s_lives;
+                                        self.bomb_cfg_dm_enabled = dm_on;
+                                        self.bomb_cfg_dm_secs = dm_secs;
+                                        room.state_json.bomb_secs = b_secs;
+                                        room.state_json.starting_lives = s_lives;
+                                        room.state_json.deathmatch_enabled = dm_on;
+                                        room.state_json.deathmatch_after_secs = dm_secs;
+                                        for p in &mut room.state_json.players {
+                                            p.lives = s_lives;
+                                        }
+                                        room.state_json.rev = room.state_json.rev.saturating_add(1);
+                                        self.bomb_room = Some(room.clone());
+                                        cloud::spawn_update_bomb_room(
+                                            self.cloud_session(),
+                                            room.clone(),
+                                            self.cloud_tx.clone(),
+                                            ctx.clone(),
+                                        );
+                                    }
+                                } else {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "⏱ {}s per turn  ·  ♥ {} heart(s)  ·  {}",
+                                            room.state_json.bomb_secs.clamp(5, 30),
+                                            room.state_json.starting_lives.clamp(1, 5),
+                                            dm_label
+                                        ))
+                                        .size(12.5)
+                                        .color(t::text()),
+                                    );
+                                }
+                            });
+                        ui.add_space(10.0);
+
                         // Invite friends via DM
                         let accepted_friends: Vec<_> = self
                             .cloud_friends
@@ -999,28 +1264,34 @@ impl App {
                         }
                         if is_host {
                             if t::primary_button(ui, "▶  Start Match").clicked() {
-                                let rules = self.bomb_rules;
-                                let (w, l) = pick_bomb_target(&self.data, &[], rules);
+                                let init_lives = room.state_json.starting_lives.clamp(1, 5);
+                                let init_secs = room.state_json.bomb_secs.clamp(5, 30);
+                                let (w, l) =
+                                    pick_bomb_target(&self.data, &[], BombRules::Classic);
                                 for p in &mut room.state_json.players {
-                                    p.lives = rules.initial_lives();
+                                    p.lives = init_lives;
                                     p.score = 0;
                                 }
+                                let now_ms = now_epoch_ms();
                                 room.status = "playing".into();
-                                room.state_json.mode = rules.as_str().into();
+                                room.state_json.mode = "custom".into();
                                 room.state_json.rev = room.state_json.rev.saturating_add(1);
                                 room.state_json.turn_idx = 0;
                                 room.state_json.current_world = w;
                                 room.state_json.current_layer = l;
                                 room.state_json.used_ores.clear();
-                                room.state_json.turn_secs = rules.initial_secs();
-                                room.state_json.turn_deadline_ms =
-                                    now_epoch_ms() + rules.initial_secs() * 1000;
+                                room.state_json.turn_secs = init_secs;
+                                room.state_json.turn_deadline_ms = now_ms + init_secs * 1000;
+                                room.state_json.match_started_ms = now_ms;
+                                room.state_json.deathmatch_active = false;
                                 room.state_json.round = 1;
                                 room.state_json.winner.clear();
-                                room.state_json.last_event =
-                                    format!("{} match started! Good luck!", rules.label());
+                                room.state_json.last_event = format!(
+                                    "Match started! ({init_secs}s · {init_lives} ♥ · {dm_label})"
+                                );
                                 self.bomb_turn_rev = room.state_json.rev;
                                 self.bomb_turn_started = Instant::now();
+                                self.bomb_mp_match_started = Instant::now();
                                 self.bomb_timeout_sent_rev = 0;
                                 self.bomb_feedback.clear();
                                 self.bomb_focus_input = true;
@@ -1039,11 +1310,71 @@ impl App {
                             );
                         }
                     } else if room.status == "playing" {
-                        let room_rules = BombRules::from_str(&room.state_json.mode);
                         // Clock-skew-free countdown anchored to local Instant when rev changed
                         let total_secs = room.state_json.turn_secs.max(1) as f32;
                         let elapsed_secs = self.bomb_turn_started.elapsed().as_secs_f32();
                         let rem_secs = (total_secs - elapsed_secs).max(0.0);
+
+                        // Deathmatch status & Host trigger
+                        if room.state_json.deathmatch_enabled {
+                            if room.state_json.deathmatch_active {
+                                Frame::new()
+                                    .fill(t::danger().gamma_multiply(0.18))
+                                    .stroke(Stroke::new(1.2_f32, t::danger()))
+                                    .corner_radius(CornerRadius::same(8))
+                                    .inner_margin(Margin::symmetric(10, 5))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new("☠️ DEATHMATCH ACTIVE — All alive players set to 1 ♥!")
+                                                .size(12.5)
+                                                .strong()
+                                                .color(t::danger()),
+                                        );
+                                    });
+                                ui.add_space(6.0);
+                            } else {
+                                let match_elapsed = if room.state_json.match_started_ms > 0 {
+                                    now_epoch_ms()
+                                        .saturating_sub(room.state_json.match_started_ms)
+                                        / 1000
+                                } else {
+                                    self.bomb_mp_match_started.elapsed().as_secs()
+                                };
+                                let dm_after = room.state_json.deathmatch_after_secs.clamp(30, 300);
+                                if is_host && match_elapsed >= dm_after {
+                                    room.state_json.deathmatch_active = true;
+                                    for p in &mut room.state_json.players {
+                                        if p.lives > 1 {
+                                            p.lives = 1;
+                                        }
+                                    }
+                                    room.state_json.rev = room.state_json.rev.saturating_add(1);
+                                    room.state_json.last_event =
+                                        "☠️ DEATHMATCH! All alive players set to 1 ♥!".into();
+                                    self.bomb_turn_rev = room.state_json.rev;
+                                    self.bomb_room = Some(room.clone());
+                                    cloud::spawn_update_bomb_room(
+                                        self.cloud_session(),
+                                        room,
+                                        self.cloud_tx.clone(),
+                                        ctx.clone(),
+                                    );
+                                    return;
+                                }
+                                let dm_rem = dm_after.saturating_sub(match_elapsed);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "☠️ Deathmatch in {}:{:02}",
+                                        dm_rem / 60,
+                                        dm_rem % 60
+                                    ))
+                                    .size(12.0)
+                                    .strong()
+                                    .color(t::gold()),
+                                );
+                                ui.add_space(4.0);
+                            }
+                        }
 
                         let active_player = room
                             .state_json
@@ -1060,7 +1391,7 @@ impl App {
                             total_secs,
                             &room.state_json.current_world,
                             &room.state_json.current_layer,
-                            room_rules,
+                            BombRules::Classic,
                         );
                         ui.add_space(12.0);
 
@@ -1097,7 +1428,7 @@ impl App {
                                 let (nw, nl) = pick_bomb_target(
                                     &self.data,
                                     &room.state_json.used_ores,
-                                    room_rules,
+                                    BombRules::Classic,
                                 );
                                 room.state_json.turn_idx =
                                     next_alive_index(&room.state_json.players, idx);
@@ -1128,24 +1459,16 @@ impl App {
                                     .color(t::accent()),
                             );
                             ui.add_space(4.0);
-                            let mut submitted_guess: Option<String> = None;
-                            ui.horizontal(|ui| {
-                                let w = (ui.available_width() - 90.0).max(140.0);
-                                let resp = ui.add(
-                                    egui::TextEdit::singleline(&mut self.bomb_input)
-                                        .desired_width(w)
-                                        .hint_text("Type a block name and press Enter…"),
-                                );
-                                if self.bomb_focus_input {
-                                    resp.request_focus();
-                                    self.bomb_focus_input = false;
-                                }
-                                let enter = resp.lost_focus()
-                                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                if t::primary_button(ui, "Submit").clicked() || enter {
-                                    submitted_guess = Some(self.bomb_input.clone());
-                                }
-                            });
+                            let suggestion =
+                                closest_block_suggestion(&self.data, &self.bomb_input);
+                            let w = (ui.available_width() - 90.0).max(140.0);
+                            let mut submitted_guess = bomb_ghost_input(
+                                ui,
+                                &mut self.bomb_input,
+                                suggestion.as_deref(),
+                                w,
+                                &mut self.bomb_focus_input,
+                            );
                             if self.bomb_hints_enabled {
                                 let hints = hint_suggestions(
                                     &self.data,
@@ -1153,7 +1476,7 @@ impl App {
                                     &room.state_json.current_layer,
                                     &self.bomb_input,
                                     &room.state_json.used_ores,
-                                    room_rules,
+                                    BombRules::Classic,
                                 );
                                 if !hints.is_empty() {
                                     ui.add_space(4.0);
@@ -1174,7 +1497,7 @@ impl App {
                                     &room.state_json.current_layer,
                                     &guess,
                                     &room.state_json.used_ores,
-                                    room_rules,
+                                    BombRules::Classic,
                                 ) {
                                     Ok(ore) => {
                                         let name = ore.name.clone();
@@ -1183,19 +1506,14 @@ impl App {
                                         room.state_json.players[idx].score += 1;
                                         room.state_json.used_ores.push(name.clone());
                                         room.state_json.round += 1;
-                                        let min_s = if room_rules == BombRules::Hardcore {
-                                            5
-                                        } else {
-                                            7
-                                        };
-                                        room.state_json.turn_secs = (room_rules
-                                            .initial_secs()
-                                            .saturating_sub(room.state_json.round as u64 / 4))
-                                        .max(min_s);
+                                        let base_s = room.state_json.bomb_secs.clamp(5, 30);
+                                        room.state_json.turn_secs = base_s
+                                            .saturating_sub(room.state_json.round as u64 / 5)
+                                            .max(5);
                                         let (nw, nl) = pick_bomb_target(
                                             &self.data,
                                             &room.state_json.used_ores,
-                                            room_rules,
+                                            BombRules::Classic,
                                         );
                                         room.state_json.turn_idx =
                                             next_alive_index(&room.state_json.players, idx);

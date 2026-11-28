@@ -278,6 +278,7 @@ impl App {
             },
             Page::Profile => "Customizing Profile".into(),
             Page::Games => "Playing Minigames".into(),
+            Page::Customization => "Customizing App".into(),
             Page::Settings => "In Settings".into(),
             Page::Admin => "In Admin Panel".into(),
         }

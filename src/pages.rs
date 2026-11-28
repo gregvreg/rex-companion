@@ -8,14 +8,15 @@ use eframe::egui::{
     RichText, ScrollArea, Sense, Stroke, Ui, Vec2,
 };
 
-const PAGES: [(Page, &str); 8] = [
+const PAGES: [(Page, &str); 9] = [
     (Page::Home, "Home"),
     (Page::Encyclopedia, "Encyclopedia"),
     (Page::Completionist, "Collection"),
     (Page::Tracker, "Tracker"),
-    (Page::Social, "Social & Cloud"),
+    (Page::Social, "Social"),
     (Page::Profile, "Profile & Badges"),
     (Page::Games, "Minigames"),
+    (Page::Customization, "Customization"),
     (Page::Settings, "Settings"),
 ];
 
@@ -26,6 +27,10 @@ struct DetailActions {
 }
 
 fn nav_item(ui: &mut Ui, selected: bool, label: &str) -> Response {
+    nav_item_badge(ui, selected, label, false)
+}
+
+fn nav_item_badge(ui: &mut Ui, selected: bool, label: &str, unread_badge: bool) -> Response {
     let (rect, resp) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), Sense::click());
     let p = ui.painter();
@@ -49,6 +54,22 @@ fn nav_item(ui: &mut Ui, selected: bool, label: &str) -> Response {
         FontId::proportional(14.0),
         if selected { t::text() } else { t::muted() },
     );
+    if unread_badge {
+        let badge_pos = egui::pos2(rect.right() - 18.0, rect.center().y);
+        p.circle_filled(badge_pos, 9.5, t::danger().gamma_multiply(0.22));
+        p.text(
+            badge_pos,
+            Align2::CENTER_CENTER,
+            "🔔",
+            FontId::proportional(11.5),
+            t::danger(),
+        );
+        p.circle_filled(
+            egui::pos2(rect.right() - 9.0, rect.center().y - 7.0),
+            3.5,
+            t::danger(),
+        );
+    }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -178,7 +199,8 @@ impl App {
                 ui.add_space(22.0);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for (page, label) in PAGES {
-                    if nav_item(ui, self.page == page, label).clicked() {
+                    let unread = page == Page::Social && self.cloud_unread_chat;
+                    if nav_item_badge(ui, self.page == page, label, unread).clicked() {
                         self.page = page;
                         self.note.clear();
                     }
@@ -279,6 +301,7 @@ impl App {
                 Page::Social => self.social(ui),
                 Page::Profile => self.profile(ui),
                 Page::Games => self.games(ui),
+                Page::Customization => self.customization(ui),
                 Page::Settings => self.settings(ui),
                 Page::Admin => self.admin_panel(ui),
             });
@@ -1023,7 +1046,17 @@ impl App {
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     t::section(ui, "Release Logs");
-                    let logs: [(&str, &[&str]); 18] = [
+                    let logs: [(&str, &[&str]); 19] = [
+                        (
+                            "v2.3.0",
+                            &[
+                                "Layer Bomb inline ghost autocomplete: typing any prefix (e.g. 'vitri') previews the remaining suffix ('ol' -> Vitriol) in reduced opacity across ALL blocks, and pressing Enter submits the suggested block directly!",
+                                "Host-customizable Layer Bomb rules: replaced fixed gamemodes with live Host settings for Bomb Timer (5–30s), Starting Hearts (1–5), and toggleable Deathmatch (sets all alive players to 1 heart after X seconds).",
+                                "Automatic empty lobby deletion: Layer Bomb and Quiz Duel lobbies are automatically deleted as soon as nobody is left (including when closing the app).",
+                                "Upgraded Social Chat: categorized Emoji Picker (Faces, REx, Hype, Fun), polished bubbles with avatars, clickable '↗ Voir le message' reply jump with highlight, and a 🔔 unread message indicator next to Social in the sidebar.",
+                                "Cleaner Navigation & Categories: separated Tracker and Social, moved Cloud Account & Sync into Settings, and created a dedicated Customization page for Themes, Fonts, Images & Performance, Workbook, and Wiki Icons.",
+                            ],
+                        ),
                         (
                             "v2.2.3",
                             &[
@@ -4446,11 +4479,15 @@ impl App {
     // Paramètres
     // ------------------------------------------------------------------
 
-    fn settings(&mut self, ui: &mut Ui) {
-        t::header(ui, "Settings", "");
+    fn customization(&mut self, ui: &mut Ui) {
+        t::header(
+            ui,
+            "Customization",
+            "App themes, custom fonts, image performance, workbook (.xlsx), and wiki icons.",
+        );
         let ctx = ui.ctx().clone();
         ScrollArea::vertical()
-            .id_salt("settings")
+            .id_salt("customization")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.set_max_width(720.0);
@@ -4588,6 +4625,93 @@ impl App {
                         self.persist();
                     }
                 });
+                ui.add_space(10.0);
+                t::card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    t::section(ui, "Workbook (.xlsx)");
+                    ui.label(
+                        RichText::new(if self.data.source.is_empty() {
+                            "(no workbook loaded)"
+                        } else {
+                            &self.data.source
+                        })
+                        .monospace()
+                        .color(t::text()),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add_enabled(!self.picker_open, egui::Button::new("Choose .xlsx…"))
+                            .clicked()
+                        {
+                            self.open_workbook_picker(&ctx);
+                        }
+                        if ui.button("Reload Workbook").clicked() {
+                            self.reload_workbook(&ctx);
+                        }
+                        if ui.button("Use Bundled Default").clicked() {
+                            if let Some(default_path) = discover_default_workbook() {
+                                self.load_workbook_from(&ctx, default_path);
+                            } else {
+                                self.note = format!(
+                                    "No default workbook found in data/ or {}.",
+                                    config_dir().display()
+                                );
+                            }
+                        }
+                    });
+                    if !self.note.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(&self.note).color(t::muted()));
+                    }
+                });
+                ui.add_space(10.0);
+                t::card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    t::section(ui, "Wiki Icons");
+                    ui.label(
+                        RichText::new(format!(
+                            "{} / {} loaded · {} not found",
+                            self.icons.loaded(),
+                            self.icons.total(),
+                            self.icons.failed()
+                        ))
+                        .color(t::text()),
+                    );
+                    let icons_cache = dirs::cache_dir()
+                        .unwrap_or_else(|| PathBuf::from("."))
+                        .join("rex-reincarnated")
+                        .join("icons");
+                    ui.label(
+                        RichText::new(format!(
+                            "Source: rex-reincarnated.fandom.com · cached in {}",
+                            icons_cache.display()
+                        ))
+                        .size(12.0)
+                        .color(t::muted()),
+                    );
+                    ui.add_space(8.0);
+                    if ui.button("Redownload Icons").clicked() {
+                        let jobs = Self::icon_jobs(&self.data, &self.save);
+                        self.icons.reload_all(&ctx, jobs);
+                    }
+                });
+            });
+    }
+
+    fn settings(&mut self, ui: &mut Ui) {
+        t::header(
+            ui,
+            "Settings",
+            "Cloud account & sync, Discord Tracker, updates, backups, and data reset.",
+        );
+        let ctx = ui.ctx().clone();
+        ScrollArea::vertical()
+            .id_salt("settings")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_max_width(720.0);
+                self.social_account_card(ui, &ctx);
                 ui.add_space(10.0);
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -4823,77 +4947,6 @@ impl App {
                             .color(t::muted()),
                         );
                     });
-                });
-                ui.add_space(10.0);
-                t::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    t::section(ui, "Workbook");
-                    ui.label(
-                        RichText::new(if self.data.source.is_empty() {
-                            "Not found"
-                        } else {
-                            &self.data.source
-                        })
-                        .monospace()
-                        .color(t::text()),
-                    );
-                    ui.add_space(8.0);
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .add_enabled(!self.picker_open, egui::Button::new("Choose .xlsx…"))
-                            .clicked()
-                        {
-                            self.open_workbook_picker(&ctx);
-                        }
-                        if ui.button("Reload Workbook").clicked() {
-                            self.reload_workbook(&ctx);
-                        }
-                        if ui.button("Use Bundled Default").clicked() {
-                            if let Some(default_path) = discover_default_workbook() {
-                                self.load_workbook_from(&ctx, default_path);
-                            } else {
-                                self.note = format!(
-                                    "No default workbook found in data/ or {}.",
-                                    config_dir().display()
-                                );
-                            }
-                        }
-                    });
-                    if !self.note.is_empty() {
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(&self.note).color(t::muted()));
-                    }
-                });
-                ui.add_space(10.0);
-                t::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    t::section(ui, "Wiki Icons");
-                    ui.label(
-                        RichText::new(format!(
-                            "{} / {} loaded · {} not found",
-                            self.icons.loaded(),
-                            self.icons.total(),
-                            self.icons.failed()
-                        ))
-                        .color(t::text()),
-                    );
-                    let icons_cache = dirs::cache_dir()
-                        .unwrap_or_else(|| PathBuf::from("."))
-                        .join("rex-reincarnated")
-                        .join("icons");
-                    ui.label(
-                        RichText::new(format!(
-                            "Source: rex-reincarnated.fandom.com · cached in {}",
-                            icons_cache.display()
-                        ))
-                        .size(12.0)
-                        .color(t::muted()),
-                    );
-                    ui.add_space(8.0);
-                    if ui.button("Redownload Icons").clicked() {
-                        let jobs = Self::icon_jobs(&self.data, &self.save);
-                        self.icons.reload_all(&ctx, jobs);
-                    }
                 });
                 ui.add_space(10.0);
                 t::card().show(ui, |ui| {

@@ -151,6 +151,25 @@ impl App {
                     self.cloud_friends = list;
                 }
                 CloudEvent::MessagesLoaded(msgs) => {
+                    let latest_other_id = msgs
+                        .iter()
+                        .rev()
+                        .find(|m| m.sender_id != self.save.cloud_user_id)
+                        .map(|m| m.id.clone());
+                    let viewing_chat =
+                        self.page == Page::Social && self.social_tab == SocialTab::Chat;
+                    if let Some(id) = latest_other_id {
+                        if viewing_chat {
+                            self.cloud_last_seen_msg_id = id;
+                            self.cloud_unread_chat = false;
+                        } else if self.cloud_last_seen_msg_id.is_empty() {
+                            self.cloud_last_seen_msg_id = id;
+                        } else if self.cloud_last_seen_msg_id != id {
+                            self.cloud_unread_chat = true;
+                        }
+                    } else if viewing_chat {
+                        self.cloud_unread_chat = false;
+                    }
                     self.cloud_messages = msgs;
                 }
                 CloudEvent::GroupDropsLoaded(drops) => {
@@ -302,28 +321,48 @@ impl App {
             }
         }
 
-        // Gentle auto-refresh for Chat, Global Track, Group Tracker ONLY when focused
+        // Gentle auto-refresh for Chat (including background unread checks), Global Track & Group Tracker
         if self.cloud_logged_in()
-            && self.page == Page::Social
             && ctx.input(|i| i.focused)
             && Instant::now() >= self.cloud_next_poll
         {
-            self.cloud_next_poll = Instant::now() + Duration::from_secs(6);
-            match self.social_tab {
-                SocialTab::Chat => {
-                    cloud::spawn_fetch_messages(
-                        self.cloud_session(),
-                        self.cloud_chat_peer.clone(),
-                        self.cloud_tx.clone(),
-                        ctx.clone(),
-                    );
+            if self.page == Page::Social {
+                self.cloud_next_poll = Instant::now() + Duration::from_secs(6);
+                match self.social_tab {
+                    SocialTab::Chat => {
+                        cloud::spawn_fetch_messages(
+                            self.cloud_session(),
+                            self.cloud_chat_peer.clone(),
+                            self.cloud_tx.clone(),
+                            ctx.clone(),
+                        );
+                    }
+                    SocialTab::GlobalTrack | SocialTab::GroupTracker => {
+                        let sess = self.cloud_session();
+                        cloud::spawn_fetch_group_drops(
+                            sess.clone(),
+                            self.cloud_tx.clone(),
+                            ctx.clone(),
+                        );
+                        cloud::spawn_fetch_reactions(sess, self.cloud_tx.clone(), ctx.clone());
+                    }
+                    _ => {
+                        cloud::spawn_fetch_messages(
+                            self.cloud_session(),
+                            self.cloud_chat_peer.clone(),
+                            self.cloud_tx.clone(),
+                            ctx.clone(),
+                        );
+                    }
                 }
-                SocialTab::GlobalTrack | SocialTab::GroupTracker => {
-                    let sess = self.cloud_session();
-                    cloud::spawn_fetch_group_drops(sess.clone(), self.cloud_tx.clone(), ctx.clone());
-                    cloud::spawn_fetch_reactions(sess, self.cloud_tx.clone(), ctx.clone());
-                }
-                _ => {}
+            } else {
+                self.cloud_next_poll = Instant::now() + Duration::from_secs(12);
+                cloud::spawn_fetch_messages(
+                    self.cloud_session(),
+                    self.cloud_chat_peer.clone(),
+                    self.cloud_tx.clone(),
+                    ctx.clone(),
+                );
             }
         }
     }
@@ -459,19 +498,27 @@ impl App {
         let ctx = ui.ctx().clone();
         t::header(
             ui,
-            "Social & Cloud",
-            "Automatic cloud sync, friends, real-time chat, Global Track, Group Tracker, and Leaderboards.",
+            "Social",
+            "Friends, real-time chat, Global Track, Group Tracker, and Leaderboards.",
         );
+
+        if self.social_tab == SocialTab::Account {
+            self.social_tab = SocialTab::Friends;
+        }
 
         let prev_tab = self.social_tab;
         ui.horizontal_wrapped(|ui| {
+            let chat_lbl = if self.cloud_unread_chat {
+                "🔔 Chat"
+            } else {
+                "Chat"
+            };
             t::segmented(
                 ui,
                 &mut self.social_tab,
                 &[
-                    (SocialTab::Account, "Account & Sync"),
                     (SocialTab::Friends, "Friends"),
-                    (SocialTab::Chat, "Chat"),
+                    (SocialTab::Chat, chat_lbl),
                     (SocialTab::GlobalTrack, "🌍 Global Track"),
                     (SocialTab::GroupTracker, "Group Tracker"),
                     (SocialTab::Leaderboard, "🏆 Leaderboard"),
@@ -497,6 +544,7 @@ impl App {
                     cloud::spawn_fetch_friends(sess, self.cloud_tx.clone(), ctx.clone());
                 }
                 SocialTab::Chat => {
+                    self.cloud_unread_chat = false;
                     cloud::spawn_fetch_messages(
                         sess,
                         self.cloud_chat_peer.clone(),
@@ -522,24 +570,23 @@ impl App {
         }
         ui.add_space(12.0);
 
-        if !self.cloud_logged_in() && self.social_tab != SocialTab::Account {
+        if !self.cloud_logged_in() {
             t::card().inner_margin(Margin::same(18)).show(ui, |ui| {
                 ui.set_width(ui.available_width().min(540.0));
                 ui.label(
-                    RichText::new("Sign in or create a free account in Account & Sync to use Friends, Chat, Global Track, Group Tracker, and Leaderboards.")
+                    RichText::new("Sign in or create a free Cloud Account in Settings to use Friends, Chat, Global Track, Group Tracker, and Leaderboards.")
                         .color(t::muted()),
                 );
                 ui.add_space(10.0);
-                if t::primary_button(ui, "Go to Account & Sync").clicked() {
-                    self.social_tab = SocialTab::Account;
+                if t::primary_button(ui, "Go to Settings → Cloud Account").clicked() {
+                    self.page = Page::Settings;
                 }
             });
             return;
         }
 
         match self.social_tab {
-            SocialTab::Account => self.social_account(ui, &ctx),
-            SocialTab::Friends => self.social_friends(ui, &ctx),
+            SocialTab::Friends | SocialTab::Account => self.social_friends(ui, &ctx),
             SocialTab::Chat => self.social_chat(ui, &ctx),
             SocialTab::GlobalTrack => self.social_global_track(ui, &ctx),
             SocialTab::GroupTracker => self.social_group_tracker(ui, &ctx),
@@ -547,18 +594,14 @@ impl App {
         }
     }
 
-    fn social_account(&mut self, ui: &mut Ui, ctx: &egui::Context) {
-        ScrollArea::vertical()
-            .id_salt("social-account")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let max_w = ui.available_width().min(620.0);
-                ui.set_max_width(max_w);
-
-                if self.cloud_logged_in() {
-                    t::card().inner_margin(Margin::same(18)).show(ui, |ui| {
-                        ui.set_width((max_w - 38.0).max(220.0));
-                        t::section(ui, "Connected Account");
+    pub(super) fn social_account_card(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let max_w = ui.available_width();
+        ui.vertical(|ui| {
+            ui.set_width(max_w);
+            if self.cloud_logged_in() {
+                t::card().inner_margin(Margin::same(16)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    t::section(ui, "☁ Cloud Account & Sync");
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
                                 RichText::new(format!("@{}", self.save.cloud_username))
@@ -950,6 +993,17 @@ impl App {
     }
 
     fn social_chat(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        self.cloud_unread_chat = false;
+        if let Some(latest_id) = self
+            .cloud_messages
+            .iter()
+            .rev()
+            .find(|m| m.sender_id != self.save.cloud_user_id)
+            .map(|m| m.id.clone())
+        {
+            self.cloud_last_seen_msg_id = latest_id;
+        }
+
         let accepted: Vec<CloudProfile> = self
             .cloud_friends
             .iter()
@@ -1007,6 +1061,8 @@ impl App {
         if self.cloud_chat_peer != prev_peer {
             self.cloud_messages.clear();
             self.cloud_reply_to = None;
+            self.cloud_chat_jump_to = None;
+            self.cloud_chat_highlight = None;
             cloud::spawn_fetch_messages(
                 self.cloud_session(),
                 self.cloud_chat_peer.clone(),
@@ -1016,24 +1072,52 @@ impl App {
         }
         ui.add_space(8.0);
 
+        // Expire reply highlight after 2s
+        if let Some((_, until)) = &self.cloud_chat_highlight {
+            if Instant::now() >= *until {
+                self.cloud_chat_highlight = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(120));
+            }
+        }
+
         // Strictly reserve bottom height for composer + optional drawers so the input bar NEVER clips below the viewport
-        let reply_h = if self.cloud_reply_to.is_some() { 32.0 } else { 0.0 };
+        let reply_h = if self.cloud_reply_to.is_some() { 34.0 } else { 0.0 };
         let drawer_h = if self.cloud_emoji_open {
-            54.0
+            116.0
         } else if self.cloud_ore_picker_open {
-            92.0
+            94.0
         } else {
             0.0
         };
-        let composer_h = 58.0_f32;
+        let composer_h = 60.0_f32;
         let frame_overhead = 32.0_f32;
         let feed_h = (ui.available_height() - composer_h - reply_h - drawer_h - frame_overhead)
             .max(120.0);
 
-        let mut reply_click: Option<(String, String)> = None;
+        let mut reply_click: Option<(String, String, String)> = None;
+        let mut jump_click: Option<String> = None;
         let mut delete_click: Option<String> = None;
         let mut join_room_click: Option<String> = None;
         let mut join_duel_click: Option<String> = None;
+
+        let jump_target = self.cloud_chat_jump_to.clone();
+        let highlight_id = self.cloud_chat_highlight.as_ref().map(|(id, _)| id.clone());
+        let mut jumped = false;
+
+        // Pre-index messages for legacy reply lookup (when reply doesn't contain [#id])
+        let msgs_snapshot: Vec<(String, String, String)> = self
+            .cloud_messages
+            .iter()
+            .map(|m| {
+                let body = m
+                    .body
+                    .strip_prefix("> ")
+                    .and_then(|r| r.split_once('\n').map(|(_, b)| b))
+                    .unwrap_or(m.body.as_str());
+                (m.id.clone(), m.sender_name.clone(), body.to_owned())
+            })
+            .collect();
 
         t::card().inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -1041,7 +1125,7 @@ impl App {
                 .id_salt("social-chat-feed")
                 .min_scrolled_height(feed_h)
                 .max_height(feed_h)
-                .stick_to_bottom(true)
+                .stick_to_bottom(jump_target.is_none())
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     let avail = (ui.available_width() - 12.0).max(200.0);
@@ -1057,10 +1141,11 @@ impl App {
                     } else {
                         for m in &self.cloud_messages {
                             let is_me = m.sender_id == self.save.cloud_user_id;
+                            let is_highlighted = highlight_id.as_deref() == Some(m.id.as_str());
                             let time_hhmm = m.created_at.get(11..16).unwrap_or("");
-                            let bubble_max = (avail * 0.78).clamp(200.0, 560.0);
+                            let bubble_max = (avail * 0.78).clamp(220.0, 580.0);
 
-                            // Detect Layer Bomb invite codes like "Join room: ABC123"
+                            // Detect Layer Bomb / Quiz Duel invite codes
                             let invite_code = m.body.find("Join room: ").and_then(|pos| {
                                 let after = &m.body[pos + "Join room: ".len()..];
                                 let code: String = after
@@ -1069,7 +1154,6 @@ impl App {
                                     .collect();
                                 (code.len() == 6).then_some(code)
                             });
-                            // Detect Quiz Duel invite codes like "Join duel: ABC123"
                             let duel_code = m.body.find("Join duel: ").and_then(|pos| {
                                 let after = &m.body[pos + "Join duel: ".len()..];
                                 let code: String = after
@@ -1079,51 +1163,152 @@ impl App {
                                 (code.len() == 6).then_some(code)
                             });
 
-                            let (reply_line, main_body) = if let Some(rest) = m.body.strip_prefix("> ") {
-                                if let Some((q, b)) = rest.split_once('\n') {
-                                    (Some(q), b)
+                            // Parse reply header: "> @user [#id]: snippet\nbody" or legacy "> @user: snippet\nbody"
+                            let (reply_display, reply_target_id, main_body) =
+                                if let Some(rest) = m.body.strip_prefix("> ") {
+                                    if let Some((q, b)) = rest.split_once('\n') {
+                                        let (clean_q, tid) = if let Some(open) = q.find(" [#") {
+                                            if let Some(close) = q[open + 3..].find(']') {
+                                                let id_str = &q[open + 3..open + 3 + close];
+                                                let mut cleaned = String::new();
+                                                cleaned.push_str(&q[..open]);
+                                                cleaned.push_str(&q[open + 3 + close + 1..]);
+                                                (cleaned, Some(id_str.to_owned()))
+                                            } else {
+                                                (q.to_owned(), None)
+                                            }
+                                        } else {
+                                            // Legacy reply: find matching message by @user + snippet
+                                            let found_id = q
+                                                .strip_prefix('@')
+                                                .and_then(|r| r.split_once(": "))
+                                                .and_then(|(ru, snip)| {
+                                                    msgs_snapshot
+                                                        .iter()
+                                                        .rev()
+                                                        .find(|(_, u, body)| {
+                                                            u.eq_ignore_ascii_case(ru.trim())
+                                                                && !snip.is_empty()
+                                                                && body.starts_with(snip)
+                                                        })
+                                                        .map(|(id, _, _)| id.clone())
+                                                });
+                                            (q.to_owned(), found_id)
+                                        };
+                                        (Some(clean_q), tid, b)
+                                    } else {
+                                        (None, None, m.body.as_str())
+                                    }
                                 } else {
-                                    (None, m.body.as_str())
-                                }
-                            } else {
-                                (None, m.body.as_str())
-                            };
+                                    (None, None, m.body.as_str())
+                                };
 
                             let layout = if is_me {
                                 Layout::right_to_left(Align::TOP)
                             } else {
                                 Layout::left_to_right(Align::TOP)
                             };
-                            ui.with_layout(layout, |ui| {
+                            let row_resp = ui.with_layout(layout, |ui| {
+                                let fill_col = if is_highlighted {
+                                    t::gold().gamma_multiply(0.24)
+                                } else if is_me {
+                                    t::accent().gamma_multiply(0.16)
+                                } else {
+                                    t::raised()
+                                };
+                                let stroke_col = if is_highlighted {
+                                    t::gold()
+                                } else if is_me {
+                                    t::accent().gamma_multiply(0.45)
+                                } else {
+                                    t::border()
+                                };
                                 Frame::new()
-                                    .fill(if is_me {
-                                        t::accent().gamma_multiply(0.16)
-                                    } else {
-                                        t::raised()
-                                    })
+                                    .fill(fill_col)
                                     .stroke(Stroke::new(
-                                        1.0_f32,
-                                        if is_me {
-                                            t::accent().gamma_multiply(0.45)
-                                        } else {
-                                            t::border()
-                                        },
+                                        if is_highlighted { 1.8_f32 } else { 1.0_f32 },
+                                        stroke_col,
                                     ))
-                                    .corner_radius(CornerRadius::same(10))
+                                    .corner_radius(CornerRadius::same(12))
                                     .inner_margin(Margin::symmetric(12, 8))
                                     .show(ui, |ui| {
                                         ui.set_max_width(bubble_max);
                                         ui.vertical(|ui| {
+                                            // Discord-style clickable reply quote bar
+                                            if let Some(q) = reply_display {
+                                                Frame::new()
+                                                    .fill(t::sunken())
+                                                    .stroke(Stroke::new(
+                                                        1.0_f32,
+                                                        t::accent().gamma_multiply(0.35),
+                                                    ))
+                                                    .corner_radius(CornerRadius::same(6))
+                                                    .inner_margin(Margin::symmetric(8, 4))
+                                                    .show(ui, |ui| {
+                                                        ui.horizontal_wrapped(|ui| {
+                                                            ui.label(
+                                                                RichText::new(format!("↩ {q}"))
+                                                                    .size(11.0)
+                                                                    .italics()
+                                                                    .color(t::muted()),
+                                                            );
+                                                            if let Some(tid) = reply_target_id {
+                                                                if ui
+                                                                    .add(
+                                                                        egui::Button::new(
+                                                                            RichText::new(
+                                                                                "↗ Voir le message",
+                                                                            )
+                                                                            .size(10.5)
+                                                                            .strong()
+                                                                            .color(t::accent()),
+                                                                        )
+                                                                        .frame(false),
+                                                                    )
+                                                                    .on_hover_cursor(
+                                                                        egui::CursorIcon::PointingHand,
+                                                                    )
+                                                                    .clicked()
+                                                                {
+                                                                    jump_click = Some(tid);
+                                                                }
+                                                            }
+                                                        });
+                                                    });
+                                                ui.add_space(4.0);
+                                            }
+
+                                            // Sender header + mini avatar monogram + timestamp + actions
                                             ui.horizontal(|ui| {
+                                                let initial: String = m
+                                                    .sender_name
+                                                    .chars()
+                                                    .next()
+                                                    .unwrap_or('?')
+                                                    .to_uppercase()
+                                                    .collect();
+                                                let (av_r, _) = ui.allocate_exact_size(
+                                                    egui::vec2(20.0, 20.0),
+                                                    egui::Sense::hover(),
+                                                );
+                                                let av_col = if is_me { t::accent() } else { t::gold() };
+                                                ui.painter().circle_filled(
+                                                    av_r.center(),
+                                                    10.0,
+                                                    av_col.gamma_multiply(0.24),
+                                                );
+                                                ui.painter().text(
+                                                    av_r.center(),
+                                                    egui::Align2::CENTER_CENTER,
+                                                    &initial,
+                                                    FontId::proportional(10.5),
+                                                    av_col,
+                                                );
                                                 ui.label(
                                                     RichText::new(format!("@{}", m.sender_name))
-                                                        .size(11.5)
+                                                        .size(12.0)
                                                         .strong()
-                                                        .color(if is_me {
-                                                            t::accent()
-                                                        } else {
-                                                            t::gold()
-                                                        }),
+                                                        .color(av_col),
                                                 );
                                                 if !time_hhmm.is_empty() {
                                                     ui.label(
@@ -1141,8 +1326,11 @@ impl App {
                                                 {
                                                     let snippet: String =
                                                         main_body.chars().take(48).collect();
-                                                    reply_click =
-                                                        Some((m.sender_name.clone(), snippet));
+                                                    reply_click = Some((
+                                                        m.id.clone(),
+                                                        m.sender_name.clone(),
+                                                        snippet,
+                                                    ));
                                                 }
                                                 if is_me
                                                     && ui
@@ -1153,28 +1341,14 @@ impl App {
                                                     delete_click = Some(m.id.clone());
                                                 }
                                             });
-                                            if let Some(q) = reply_line {
-                                                Frame::new()
-                                                    .fill(t::sunken())
-                                                    .corner_radius(CornerRadius::same(5))
-                                                    .inner_margin(Margin::symmetric(8, 3))
-                                                    .show(ui, |ui| {
-                                                        ui.label(
-                                                            RichText::new(q)
-                                                                .size(11.0)
-                                                                .italics()
-                                                                .color(t::muted()),
-                                                        );
-                                                    });
-                                                ui.add_space(2.0);
-                                            }
+                                            ui.add_space(2.0);
                                             ui.label(
                                                 RichText::new(main_body)
-                                                    .size(13.0)
+                                                    .size(13.5)
                                                     .color(t::text()),
                                             );
                                             if let Some(code) = invite_code {
-                                                ui.add_space(4.0);
+                                                ui.add_space(5.0);
                                                 if t::primary_button(
                                                     ui,
                                                     &format!("💣 Join Layer Bomb ({code})"),
@@ -1185,7 +1359,7 @@ impl App {
                                                 }
                                             }
                                             if let Some(code) = duel_code {
-                                                ui.add_space(4.0);
+                                                ui.add_space(5.0);
                                                 if t::primary_button(
                                                     ui,
                                                     &format!("⚔️ Join Quiz Duel ({code})"),
@@ -1198,12 +1372,23 @@ impl App {
                                         });
                                     });
                             });
+                            if jump_target.as_deref() == Some(m.id.as_str()) {
+                                row_resp.response.scroll_to_me(Some(Align::Center));
+                                jumped = true;
+                            }
                             ui.add_space(6.0);
                         }
                     }
                 });
         });
 
+        if jumped {
+            self.cloud_chat_jump_to = None;
+        }
+        if let Some(tid) = jump_click {
+            self.cloud_chat_jump_to = Some(tid.clone());
+            self.cloud_chat_highlight = Some((tid, Instant::now() + Duration::from_secs(2)));
+        }
         if let Some(r) = reply_click {
             self.cloud_reply_to = Some(r);
         }
@@ -1226,13 +1411,13 @@ impl App {
         }
 
         // Reply banner
-        if let Some((ref r_user, ref r_snip)) = self.cloud_reply_to.clone() {
+        if let Some((_, ref r_user, ref r_snip)) = self.cloud_reply_to.clone() {
             ui.add_space(4.0);
             Frame::new()
                 .fill(t::raised())
-                .stroke(Stroke::new(1.0_f32, t::accent().gamma_multiply(0.45)))
-                .corner_radius(CornerRadius::same(6))
-                .inner_margin(Margin::symmetric(10, 4))
+                .stroke(Stroke::new(1.0_f32, t::accent().gamma_multiply(0.55)))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::symmetric(10, 5))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
@@ -1250,19 +1435,73 @@ impl App {
                 });
         }
 
-        // Emoji drawer
+        // Upgraded Categorized Emoji Picker Drawer
         if self.cloud_emoji_open {
             ui.add_space(4.0);
-            t::card().inner_margin(Margin::symmetric(8, 5)).show(ui, |ui| {
+            t::card().inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                const CATS: &[(&str, &[&str])] = &[
+                    (
+                        "😀 Faces",
+                        &[
+                            "😀", "😂", "🤣", "😎", "🥳", "🤯", "😱", "😭", "😤", "🤔", "🫡", "😈",
+                            "💀", "🤡", "🥶", "🫠",
+                        ],
+                    ),
+                    (
+                        "⛏ REx",
+                        &[
+                            "⛏", "💎", "🌍", "⚡", "🌌", "✨", "🌟", "💫", "🔮", "💣", "⚔️", "🏆",
+                            "👑", "🎖", "🍀", "🎯",
+                        ],
+                    ),
+                    (
+                        "🔥 Hype",
+                        &[
+                            "🔥", "🚀", "💥", "💯", "🙌", "👏", "🤝", "👍", "👎", "👀", "❤️", "💜",
+                            "💚", "💙", "🖤", "⚡",
+                        ],
+                    ),
+                    (
+                        "🎉 Fun",
+                        &[
+                            "🎉", "🎊", "🎁", "🎲", "🕹️", "🔔", "📢", "💬", "📸", "🧭", "🛡️", "🧪",
+                            "GG", "W", "L", "RNG",
+                        ],
+                    ),
+                ];
+                ui.horizontal(|ui| {
+                    for (idx, (label, _)) in CATS.iter().enumerate() {
+                        let active = self.cloud_emoji_tab == idx;
+                        let btn = egui::Button::new(
+                            RichText::new(*label)
+                                .size(11.5)
+                                .strong()
+                                .color(if active {
+                                    egui::Color32::from_rgb(16, 18, 22)
+                                } else {
+                                    t::muted()
+                                }),
+                        )
+                        .fill(if active { t::accent() } else { t::sunken() })
+                        .corner_radius(CornerRadius::same(255));
+                        if ui.add(btn).clicked() {
+                            self.cloud_emoji_tab = idx;
+                        }
+                    }
+                });
+                ui.add_space(5.0);
+                let emojis = CATS
+                    .get(self.cloud_emoji_tab)
+                    .map(|(_, list)| *list)
+                    .unwrap_or(CATS[0].1);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-                    const EMOJIS: &[&str] = &[
-                        "😀", "😂", "😎", "🔥", "💀", "😭", "🎉", "🏆", "💎", "⛏", "💣", "⚡",
-                        "🌌", "⭐", "✨", "👑", "❤", "👍", "👀", "🤝", "🍀", "🚀", "🎯", "GG",
-                    ];
-                    for em in EMOJIS {
-                        if ui.button(RichText::new(*em).size(14.5)).clicked() {
+                    for em in emojis {
+                        let eb = egui::Button::new(RichText::new(*em).size(15.5))
+                            .fill(t::raised())
+                            .corner_radius(CornerRadius::same(6));
+                        if ui.add(eb).clicked() {
                             self.cloud_chat_input.push_str(em);
                         }
                     }
@@ -1310,23 +1549,33 @@ impl App {
         t::card().inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                if ui
-                    .button(RichText::new("😀").size(15.0))
-                    .on_hover_text("Emoji picker")
-                    .clicked()
-                {
+                let emoji_btn = egui::Button::new(RichText::new("😀").size(16.0))
+                    .fill(if self.cloud_emoji_open {
+                        t::accent().gamma_multiply(0.25)
+                    } else {
+                        t::raised()
+                    })
+                    .corner_radius(CornerRadius::same(7));
+                if ui.add(emoji_btn).on_hover_text("Emoji picker").clicked() {
                     self.cloud_emoji_open = !self.cloud_emoji_open;
                     self.cloud_ore_picker_open = false;
                 }
+                let ore_btn = egui::Button::new(RichText::new("💎").size(16.0))
+                    .fill(if self.cloud_ore_picker_open {
+                        t::accent().gamma_multiply(0.25)
+                    } else {
+                        t::raised()
+                    })
+                    .corner_radius(CornerRadius::same(7));
                 if ui
-                    .button(RichText::new("💎").size(15.0))
+                    .add(ore_btn)
                     .on_hover_text("Share a block in chat")
                     .clicked()
                 {
                     self.cloud_ore_picker_open = !self.cloud_ore_picker_open;
                     self.cloud_emoji_open = false;
                 }
-                let input_w = (ui.available_width() - 88.0).max(120.0);
+                let input_w = (ui.available_width() - 92.0).max(120.0);
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut self.cloud_chat_input)
                         .desired_width(input_w)
@@ -1341,8 +1590,8 @@ impl App {
                     && !self.cloud_chat_input.trim().is_empty()
                 {
                     let raw_msg = std::mem::take(&mut self.cloud_chat_input);
-                    let final_msg = if let Some((ru, rs)) = self.cloud_reply_to.take() {
-                        format!("> @{ru}: {rs}\n{raw_msg}")
+                    let final_msg = if let Some((rid, ru, rs)) = self.cloud_reply_to.take() {
+                        format!("> @{ru} [#{rid}]: {rs}\n{raw_msg}")
                     } else {
                         raw_msg
                     };

@@ -99,11 +99,24 @@ pub struct BombPlayer {
     pub score: u32,
 }
 
+fn default_starting_lives() -> u8 {
+    2
+}
+fn default_bomb_secs() -> u64 {
+    12
+}
+fn default_dm_enabled() -> bool {
+    true
+}
+fn default_dm_secs() -> u64 {
+    90
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct BombRoomState {
     pub rev: u64,
-    pub mode: String, // "classic" | "hardcore" | "tier"
+    pub mode: String, // "custom" (legacy: "classic" | "hardcore" | "tier")
     pub players: Vec<BombPlayer>,
     pub turn_idx: usize,
     pub current_world: String,
@@ -114,6 +127,16 @@ pub struct BombRoomState {
     pub round: u32,
     pub last_event: String,
     pub winner: String,
+    #[serde(default = "default_starting_lives")]
+    pub starting_lives: u8,
+    #[serde(default = "default_bomb_secs")]
+    pub bomb_secs: u64,
+    #[serde(default = "default_dm_enabled")]
+    pub deathmatch_enabled: bool,
+    #[serde(default = "default_dm_secs")]
+    pub deathmatch_after_secs: u64,
+    pub deathmatch_active: bool,
+    pub match_started_ms: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -1176,11 +1199,18 @@ pub fn spawn_fetch_bomb_room(
         );
         match authed_json("GET", &q, &mut session, None, None, &tx) {
             Ok(val) => {
-                let room = val
+                let mut room = val
                     .as_array()
                     .and_then(|a| a.first())
                     .cloned()
                     .and_then(|v| serde_json::from_value::<BombRoom>(v).ok());
+                if let Some(ref r) = room {
+                    if r.state_json.players.is_empty() {
+                        let pq = format!("/rest/v1/bomb_rooms?code=eq.{}", url_encode(&r.code));
+                        let _ = authed_json("DELETE", &pq, &mut session, None, None, &tx);
+                        room = None;
+                    }
+                }
                 let _ = tx.send(CloudEvent::BombRoomPolled(room));
             }
             Err(_) => {
@@ -1200,6 +1230,12 @@ pub fn spawn_update_bomb_room(
 ) {
     thread::spawn(move || {
         let pq = format!("/rest/v1/bomb_rooms?code=eq.{}", url_encode(&room.code));
+        if room.state_json.players.is_empty() {
+            let _ = authed_json("DELETE", &pq, &mut session, None, None, &tx);
+            let _ = tx.send(CloudEvent::BombRoomPolled(None));
+            ctx.request_repaint();
+            return;
+        }
         let patch = json!({
             "host_id": room.host_id,
             "status": room.status,
@@ -1215,6 +1251,47 @@ pub fn spawn_update_bomb_room(
         }
         ctx.request_repaint();
     });
+}
+
+pub fn leave_bomb_room_sync(mut session: AuthSession, code: &str) {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let clean = code.trim().to_uppercase();
+    let q = format!(
+        "/rest/v1/bomb_rooms?code=eq.{}&select=code,host_id,status,state_json",
+        url_encode(&clean)
+    );
+    let Ok(val) = authed_json("GET", &q, &mut session, None, None, &tx) else {
+        return;
+    };
+    let Some(mut room) = val
+        .as_array()
+        .and_then(|a| a.first())
+        .cloned()
+        .and_then(|v| serde_json::from_value::<BombRoom>(v).ok())
+    else {
+        return;
+    };
+    room.state_json
+        .players
+        .retain(|p| p.user_id != session.user_id);
+    let pq = format!("/rest/v1/bomb_rooms?code=eq.{}", url_encode(&clean));
+    if room.state_json.players.is_empty() {
+        let _ = authed_json("DELETE", &pq, &mut session, None, None, &tx);
+        return;
+    }
+    if room.host_id == session.user_id {
+        room.host_id = room.state_json.players[0].user_id.clone();
+    }
+    if room.state_json.turn_idx >= room.state_json.players.len() {
+        room.state_json.turn_idx = 0;
+    }
+    room.state_json.rev = room.state_json.rev.saturating_add(1);
+    let patch = json!({
+        "host_id": room.host_id,
+        "status": room.status,
+        "state_json": room.state_json,
+    });
+    let _ = authed_json("PATCH", &pq, &mut session, None, Some(&patch), &tx);
 }
 
 pub fn spawn_leave_bomb_room(
@@ -1522,11 +1599,18 @@ pub fn spawn_fetch_duel_room(
         );
         match authed_json("GET", &q, &mut session, None, None, &tx) {
             Ok(val) => {
-                let room = val
+                let mut room = val
                     .as_array()
                     .and_then(|a| a.first())
                     .cloned()
                     .and_then(|v| serde_json::from_value::<DuelRoom>(v).ok());
+                if let Some(ref r) = room {
+                    if r.state_json.players.is_empty() {
+                        let pq = format!("/rest/v1/duel_rooms?code=eq.{}", url_encode(&r.code));
+                        let _ = authed_json("DELETE", &pq, &mut session, None, None, &tx);
+                        room = None;
+                    }
+                }
                 let _ = tx.send(CloudEvent::DuelRoomPolled(room));
             }
             Err(_) => {
@@ -1545,6 +1629,12 @@ pub fn spawn_update_duel_room(
 ) {
     thread::spawn(move || {
         let pq = format!("/rest/v1/duel_rooms?code=eq.{}", url_encode(&room.code));
+        if room.state_json.players.is_empty() {
+            let _ = authed_json("DELETE", &pq, &mut session, None, None, &tx);
+            let _ = tx.send(CloudEvent::DuelRoomPolled(None));
+            ctx.request_repaint();
+            return;
+        }
         let patch = json!({
             "host_id": room.host_id,
             "status": room.status,
@@ -1560,6 +1650,44 @@ pub fn spawn_update_duel_room(
         }
         ctx.request_repaint();
     });
+}
+
+pub fn leave_duel_room_sync(mut session: AuthSession, code: &str) {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let clean = code.trim().to_uppercase();
+    let q = format!(
+        "/rest/v1/duel_rooms?code=eq.{}&select=code,host_id,status,state_json",
+        url_encode(&clean)
+    );
+    let Ok(val) = authed_json("GET", &q, &mut session, None, None, &tx) else {
+        return;
+    };
+    let Some(mut room) = val
+        .as_array()
+        .and_then(|a| a.first())
+        .cloned()
+        .and_then(|v| serde_json::from_value::<DuelRoom>(v).ok())
+    else {
+        return;
+    };
+    room.state_json
+        .players
+        .retain(|p| p.user_id != session.user_id);
+    let pq = format!("/rest/v1/duel_rooms?code=eq.{}", url_encode(&clean));
+    if room.state_json.players.is_empty() {
+        let _ = authed_json("DELETE", &pq, &mut session, None, None, &tx);
+        return;
+    }
+    if room.host_id == session.user_id {
+        room.host_id = room.state_json.players[0].user_id.clone();
+    }
+    room.state_json.rev = room.state_json.rev.saturating_add(1);
+    let patch = json!({
+        "host_id": room.host_id,
+        "status": room.status,
+        "state_json": room.state_json,
+    });
+    let _ = authed_json("PATCH", &pq, &mut session, None, Some(&patch), &tx);
 }
 
 pub fn spawn_leave_duel_room(

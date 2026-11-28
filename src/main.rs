@@ -138,6 +138,7 @@ enum Page {
     Social,
     Profile,
     Games,
+    Customization,
     Settings,
     Admin,
 }
@@ -330,7 +331,12 @@ struct App {
     cloud_next_poll: Instant,
     cloud_view_profile: Option<cloud::CloudProfile>,
     cloud_emoji_open: bool,
-    cloud_reply_to: Option<(String, String)>,
+    cloud_emoji_tab: usize,
+    cloud_reply_to: Option<(String, String, String)>,
+    cloud_chat_jump_to: Option<String>,
+    cloud_chat_highlight: Option<(String, Instant)>,
+    cloud_unread_chat: bool,
+    cloud_last_seen_msg_id: String,
     cloud_ore_picker_open: bool,
     cloud_ore_search: String,
     cloud_dirty_at: std::cell::Cell<Option<Instant>>,
@@ -343,7 +349,13 @@ struct App {
     cloud_next_presence: Instant,
     cloud_last_activity: String,
     bomb_mode: bomb::BombMode,
-    bomb_rules: bomb::BombRules,
+    bomb_cfg_secs: u64,
+    bomb_cfg_lives: u8,
+    bomb_cfg_dm_enabled: bool,
+    bomb_cfg_dm_secs: u64,
+    bomb_solo_started: Instant,
+    bomb_solo_dm_active: bool,
+    bomb_mp_match_started: Instant,
     bomb_hints_enabled: bool,
     bomb_last_recorded: String,
     bomb_solo_active: bool,
@@ -1634,7 +1646,12 @@ impl App {
             cloud_next_poll: Instant::now(),
             cloud_view_profile: None,
             cloud_emoji_open: false,
+            cloud_emoji_tab: 0,
             cloud_reply_to: None,
+            cloud_chat_jump_to: None,
+            cloud_chat_highlight: None,
+            cloud_unread_chat: false,
+            cloud_last_seen_msg_id: String::new(),
             cloud_ore_picker_open: false,
             cloud_ore_search: String::new(),
             cloud_dirty_at: std::cell::Cell::new(None),
@@ -1647,7 +1664,13 @@ impl App {
             cloud_next_presence: Instant::now(),
             cloud_last_activity: String::new(),
             bomb_mode: bomb::BombMode::Solo,
-            bomb_rules: bomb::BombRules::Classic,
+            bomb_cfg_secs: 12,
+            bomb_cfg_lives: 2,
+            bomb_cfg_dm_enabled: true,
+            bomb_cfg_dm_secs: 90,
+            bomb_solo_started: Instant::now(),
+            bomb_solo_dm_active: false,
+            bomb_mp_match_started: Instant::now(),
             bomb_hints_enabled: true,
             bomb_last_recorded: String::new(),
             bomb_solo_active: false,
@@ -2869,6 +2892,17 @@ impl eframe::App for App {
         }
         self.ui(ctx);
         self.flex_card_modal(ctx);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.cloud_logged_in() {
+            if let Some(room) = self.bomb_room.take() {
+                cloud::leave_bomb_room_sync(self.cloud_session(), &room.code);
+            }
+            if let Some(duel) = self.duel_room.take() {
+                cloud::leave_duel_room_sync(self.cloud_session(), &duel.code);
+            }
+        }
     }
 }
 
