@@ -153,5 +153,13 @@ drop policy if exists "group_drops_delete_own" on public.group_drops;
 create policy "group_drops_delete_own" on public.group_drops
     for delete to authenticated using (auth.uid() = user_id);
 
+-- Grant table permissions to the authenticated role (RLS policies enforce per-row access)
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on table public.profiles to authenticated;
+grant select, insert, update, delete on table public.cloud_saves to authenticated;
+grant select, insert, update, delete on table public.friendships to authenticated;
+grant select, insert, update, delete on table public.messages to authenticated;
+grant select, insert, update, delete on table public.group_drops to authenticated;
+
 -- Force Supabase PostgREST API to reload schema cache immediately
 notify pgrst, 'reload schema';
