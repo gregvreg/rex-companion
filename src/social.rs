@@ -499,6 +499,12 @@ impl App {
             .into_iter()
             .map(|d| {
                 let tier = ore_tiers.get(&d.ore_key).cloned().unwrap_or_default();
+                let rarity_text = match d.cave_label() {
+                    Some(cave) if !d.rarity_text.to_lowercase().contains("cave") => {
+                        format!("{} in {}", d.rarity_text, cave)
+                    }
+                    _ => d.rarity_text.clone(),
+                };
                 GroupDrop {
                     id: format!("{uid}:{}", d.message_id),
                     user_id: uid.clone(),
@@ -508,7 +514,7 @@ impl App {
                     world: d.world.clone(),
                     tier,
                     variant: d.variant.label().to_owned(),
-                    rarity_text: d.rarity_text.clone(),
+                    rarity_text,
                     rarity_value: d.rarity_value,
                     blocks_mined: d.blocks_mined,
                     event: d.event.clone(),

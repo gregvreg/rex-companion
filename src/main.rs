@@ -2201,6 +2201,7 @@ impl App {
                         })
                         .collect();
                     let mut added_drops = 0usize;
+                    let mut updated_drops = 0usize;
                     let mut new_globals: Vec<String> = Vec::new();
                     let mut new_wishlist: Vec<String> = Vec::new();
                     let ore_tiers: HashMap<String, String> = self
@@ -2240,10 +2241,18 @@ impl App {
                                 .map(String::as_str)
                                 .unwrap_or("");
                             if is_global_drop(tier, drop.variant) {
-                                new_globals.push(format!("{} ({})", drop.ore_name, drop.rarity_text));
+                                new_globals.push(format!(
+                                    "{} ({})",
+                                    drop.display_name(),
+                                    drop.rarity_text
+                                ));
                             }
                             if self.save.wishlist.contains(&drop.ore_key) {
-                                new_wishlist.push(format!("{} ({})", drop.ore_name, drop.rarity_text));
+                                new_wishlist.push(format!(
+                                    "{} ({})",
+                                    drop.display_name(),
+                                    drop.rarity_text
+                                ));
                             }
                             existing_ids.insert(drop.message_id.clone());
                             if let Some(s) = sig {
@@ -2251,6 +2260,22 @@ impl App {
                             }
                             self.save.discord_drops.push(drop);
                             added_drops += 1;
+                        } else if !drop.cave.is_empty() {
+                            // Backfill cave type onto already-saved drops when re-syncing history
+                            if let Some(existing) = self.save.discord_drops.iter_mut().find(|d| {
+                                d.message_id == drop.message_id
+                                    || (d.timestamp.len() >= 16
+                                        && sig.as_ref().is_some_and(|s| {
+                                            d.ore_key == s.0
+                                                && d.variant as u8 == s.1
+                                                && d.timestamp[..16] == s.2
+                                        }))
+                            }) {
+                                if existing.cave.is_empty() {
+                                    existing.cave = drop.cave.clone();
+                                    updated_drops += 1;
+                                }
+                            }
                         }
                     }
                     if added_drops > 0 {
@@ -2261,7 +2286,8 @@ impl App {
                         });
                         self.save.discord_drops.truncate(5000);
                     }
-                    let mut changed = added > 0 || added_variants > 0 || added_drops > 0;
+                    let mut changed =
+                        added > 0 || added_variants > 0 || added_drops > 0 || updated_drops > 0;
                     if let Some(newest) = newest_message_id {
                         if self.save.discord_last_message_id != newest {
                             self.save.discord_last_message_id = newest;
@@ -2271,7 +2297,7 @@ impl App {
                     if changed {
                         self.persist();
                     }
-                    if added_drops > 0 && self.cloud_logged_in() {
+                    if (added_drops > 0 || updated_drops > 0) && self.cloud_logged_in() {
                         self.trigger_share_group_drops(ctx);
                     }
                     if mode == discord::SyncMode::Incremental {

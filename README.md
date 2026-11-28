@@ -11,7 +11,7 @@ Built with **Rust** and **egui** — comes with a bundled block spreadsheet so i
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-informational)
 ![UI](https://img.shields.io/badge/UI-egui%20%2F%20eframe-blue)
-![Version](https://img.shields.io/badge/Version-v2.4.0-blueviolet)
+![Version](https://img.shields.io/badge/Version-v2.4.1-blueviolet)
 
 </div>
 

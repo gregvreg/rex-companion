@@ -74,19 +74,23 @@ impl DiscordDrop {
 
 pub fn extract_cave_from_rarity_text(rarity_text: &str) -> Option<String> {
     let lower = rarity_text.to_lowercase();
-    let idx = lower.find(" in ")?;
-    let rest = rarity_text[idx + 4..].trim().trim_end_matches(['.', '!', ')']).trim();
-    if rest.is_empty() || !rest.to_lowercase().contains("cave") {
-        return None;
+    if let Some(idx) = lower.find(" in ") {
+        let rest = rarity_text[idx + 4..]
+            .trim()
+            .trim_end_matches(['.', '!', ')'])
+            .trim();
+        if !rest.is_empty() && rest.to_lowercase().contains("cave") {
+            let normalized = if rest.ends_with("Caves") {
+                format!("{}Cave", &rest[..rest.len() - 5])
+            } else if rest.ends_with("caves") {
+                format!("{}cave", &rest[..rest.len() - 5])
+            } else {
+                rest.to_owned()
+            };
+            return Some(normalized);
+        }
     }
-    let normalized = if rest.ends_with("Caves") {
-        format!("{}Cave", &rest[..rest.len() - 5])
-    } else if rest.ends_with("caves") {
-        format!("{}cave", &rest[..rest.len() - 5])
-    } else {
-        rest.to_owned()
-    };
-    Some(normalized)
+    extract_cave_from_title(rarity_text)
 }
 
 pub fn extract_cave_from_title(raw_ore: &str) -> Option<String> {

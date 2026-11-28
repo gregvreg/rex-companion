@@ -1047,7 +1047,14 @@ impl App {
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     t::section(ui, "Release Logs");
-                    let logs: [(&str, &[&str]); 20] = [
+                    let logs: [(&str, &[&str]); 21] = [
+                        (
+                            "v2.4.1",
+                            &[
+                                "Backfill Cave Types on existing drops: clicking 'Sync Full History' or 'Sync Old Tracks' now automatically updates already-saved drops with their cave type (e.g. Illusory Bubblegram (Elemental Cave)) and syncs them to Global Track & Group Tracker.",
+                                "Improved cave parsing to also detect parenthesized caves in rarity text and always include the cave type when sharing drops to Global Track / Group Tracker.",
+                            ],
+                        ),
                         (
                             "v2.4.0",
                             &[
