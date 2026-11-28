@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod badges;
+mod cloud;
 mod discord;
 mod icons;
 mod pages;
+mod social;
 mod theme;
 mod updater;
 mod v15;
@@ -109,6 +111,11 @@ struct Save {
     discord_drops: Vec<discord::DiscordDrop>,
     max_blocks_mined: u64,
     farm_sessions: Vec<v15::FarmSession>,
+    cloud_access_token: String,
+    cloud_refresh_token: String,
+    cloud_user_id: String,
+    cloud_email: String,
+    cloud_username: String,
 }
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
@@ -116,6 +123,7 @@ enum Page {
     Encyclopedia,
     Completionist,
     Tracker,
+    Social,
     Profile,
     Games,
     Settings,
@@ -294,6 +302,24 @@ struct App {
     friend_loaded: bool,
     friend_status: String,
     friend_tab: v15::CompareTab,
+    cloud_tx: Sender<cloud::CloudEvent>,
+    cloud_rx: Receiver<cloud::CloudEvent>,
+    social_tab: social::SocialTab,
+    cloud_signup_mode: bool,
+    cloud_email_input: String,
+    cloud_password_input: String,
+    cloud_username_input: String,
+    cloud_busy: bool,
+    cloud_status: String,
+    cloud_error: bool,
+    cloud_friends: Vec<cloud::FriendEntry>,
+    cloud_add_friend_input: String,
+    cloud_chat_peer: Option<String>,
+    cloud_messages: Vec<cloud::ChatMessage>,
+    cloud_chat_input: String,
+    cloud_group_drops: Vec<cloud::GroupDrop>,
+    cloud_group_friends_only: bool,
+    cloud_next_poll: Instant,
     backup_status: String,
     update_tx: Sender<updater::UpdateEvent>,
     update_rx: Receiver<updater::UpdateEvent>,
@@ -1391,6 +1417,7 @@ impl App {
         let (share_tx, share_rx) = mpsc::channel();
         let (workbook_tx, workbook_rx) = mpsc::channel();
         let (discord_tx, discord_rx) = mpsc::channel();
+        let (cloud_tx, cloud_rx) = mpsc::channel();
         let (update_tx, update_rx) = mpsc::channel();
         let image_inflight = Arc::new(Mutex::new(HashSet::new()));
         let icon_jobs = Self::icon_jobs(&data, &save);
@@ -1519,6 +1546,24 @@ impl App {
             friend_loaded: false,
             friend_status: String::new(),
             friend_tab: v15::CompareTab::OnlyMe,
+            cloud_tx,
+            cloud_rx,
+            social_tab: social::SocialTab::Account,
+            cloud_signup_mode: false,
+            cloud_email_input: String::new(),
+            cloud_password_input: String::new(),
+            cloud_username_input: String::new(),
+            cloud_busy: false,
+            cloud_status: String::new(),
+            cloud_error: false,
+            cloud_friends: Vec::new(),
+            cloud_add_friend_input: String::new(),
+            cloud_chat_peer: None,
+            cloud_messages: Vec::new(),
+            cloud_chat_input: String::new(),
+            cloud_group_drops: Vec::new(),
+            cloud_group_friends_only: true,
+            cloud_next_poll: Instant::now(),
             backup_status: String::new(),
             update_tx,
             update_rx,
@@ -2419,6 +2464,7 @@ impl eframe::App for App {
         self.poll_share();
         self.poll_avatar(ctx);
         self.poll_discord(ctx);
+        self.poll_cloud(ctx);
         self.poll_updater(ctx);
         if let Some(action) = self.share_pending_action {
             let screenshot = ctx.input(|i| {

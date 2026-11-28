@@ -1,0 +1,956 @@
+//! v2.0.0 Social & Cloud UI: Accounts, Cloud Save Sync, Friends, 1-click Compare, Chat, and Group Tracker.
+
+use super::cloud::{self, AuthSession, CloudEvent, CloudProfile, GroupDrop};
+use super::theme as t;
+use super::*;
+use eframe::egui::{
+    self, Align, CornerRadius, FontId, Frame, Layout, Margin, Rect, RichText, ScrollArea, Stroke,
+    Ui,
+};
+
+#[derive(PartialEq, Clone, Copy)]
+pub(super) enum SocialTab {
+    Account,
+    Friends,
+    Chat,
+    GroupTracker,
+}
+
+impl App {
+    pub(super) fn cloud_logged_in(&self) -> bool {
+        !self.save.cloud_access_token.is_empty() && !self.save.cloud_user_id.is_empty()
+    }
+
+    pub(super) fn cloud_session(&self) -> AuthSession {
+        AuthSession {
+            access_token: self.save.cloud_access_token.clone(),
+            refresh_token: self.save.cloud_refresh_token.clone(),
+            user_id: self.save.cloud_user_id.clone(),
+            email: self.save.cloud_email.clone(),
+            username: self.save.cloud_username.clone(),
+        }
+    }
+
+    pub(super) fn poll_cloud(&mut self, ctx: &egui::Context) {
+        let mut signed_in_now = false;
+        while let Ok(ev) = self.cloud_rx.try_recv() {
+            self.cloud_busy = false;
+            match ev {
+                CloudEvent::SignedIn(sess) => {
+                    self.save.cloud_access_token = sess.access_token;
+                    self.save.cloud_refresh_token = sess.refresh_token;
+                    self.save.cloud_user_id = sess.user_id;
+                    self.save.cloud_email = sess.email;
+                    self.save.cloud_username = sess.username;
+                    self.cloud_password_input.clear();
+                    self.cloud_error = false;
+                    self.cloud_status = format!("Signed in as @{}", self.save.cloud_username);
+                    self.persist();
+                    signed_in_now = true;
+                }
+                CloudEvent::TokenRefreshed {
+                    access_token,
+                    refresh_token,
+                } => {
+                    self.save.cloud_access_token = access_token;
+                    self.save.cloud_refresh_token = refresh_token;
+                    self.persist();
+                }
+                CloudEvent::Status(msg) => {
+                    self.cloud_error = false;
+                    self.cloud_status = msg;
+                }
+                CloudEvent::Error(err) => {
+                    self.cloud_error = true;
+                    self.cloud_status = err;
+                }
+                CloudEvent::SaveDownloaded(val) => {
+                    match serde_json::from_value::<Save>(val) {
+                        Ok(mut remote) => {
+                            // Keep local workbook path + active cloud auth session
+                            remote.workbook = self.save.workbook.clone();
+                            remote.modified = self.save.modified;
+                            remote.bytes = self.save.bytes;
+                            remote.cloud_access_token = self.save.cloud_access_token.clone();
+                            remote.cloud_refresh_token = self.save.cloud_refresh_token.clone();
+                            remote.cloud_user_id = self.save.cloud_user_id.clone();
+                            remote.cloud_email = self.save.cloud_email.clone();
+                            remote.cloud_username = self.save.cloud_username.clone();
+                            if remote.image_mode.is_empty() {
+                                remote.image_mode = "classic".into();
+                            }
+                            self.save = remote;
+                            theme::set_app_theme(&self.save.app_theme);
+                            theme::set_images_enabled(self.save.image_mode != "none");
+                            theme::apply(ctx);
+                            theme::apply_font(ctx, &self.save.app_font);
+                            self.profile_name_input = self.save.profile_name.clone();
+                            self.profile_avatar_input = self.save.profile_avatar.clone();
+                            if !self.save.profile_avatar.is_empty()
+                                && !self.save.profile_avatar.starts_with("ore:")
+                            {
+                                let src = self.save.profile_avatar.clone();
+                                self.load_avatar(ctx, &src);
+                            }
+                            self.persist();
+                            self.cloud_error = false;
+                            self.cloud_status = "Cloud save downloaded and applied!".into();
+                        }
+                        Err(e) => {
+                            self.cloud_error = true;
+                            self.cloud_status = format!("Invalid cloud save format: {e}");
+                        }
+                    }
+                }
+                CloudEvent::FriendsLoaded(list) => {
+                    self.cloud_friends = list;
+                }
+                CloudEvent::MessagesLoaded(msgs) => {
+                    self.cloud_messages = msgs;
+                }
+                CloudEvent::GroupDropsLoaded(drops) => {
+                    self.cloud_group_drops = drops;
+                }
+            }
+        }
+        if signed_in_now {
+            let sess = self.cloud_session();
+            cloud::spawn_fetch_friends(sess.clone(), self.cloud_tx.clone(), ctx.clone());
+            cloud::spawn_fetch_group_drops(sess.clone(), self.cloud_tx.clone(), ctx.clone());
+            cloud::spawn_fetch_messages(
+                sess,
+                self.cloud_chat_peer.clone(),
+                self.cloud_tx.clone(),
+                ctx.clone(),
+            );
+        }
+
+        // Gentle auto-refresh for Chat & Group Tracker ONLY when on that tab and window is focused
+        if self.cloud_logged_in()
+            && self.page == Page::Social
+            && ctx.input(|i| i.focused)
+            && Instant::now() >= self.cloud_next_poll
+        {
+            self.cloud_next_poll = Instant::now() + Duration::from_secs(6);
+            match self.social_tab {
+                SocialTab::Chat => {
+                    cloud::spawn_fetch_messages(
+                        self.cloud_session(),
+                        self.cloud_chat_peer.clone(),
+                        self.cloud_tx.clone(),
+                        ctx.clone(),
+                    );
+                }
+                SocialTab::GroupTracker => {
+                    cloud::spawn_fetch_group_drops(
+                        self.cloud_session(),
+                        self.cloud_tx.clone(),
+                        ctx.clone(),
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn trigger_cloud_upload(&mut self, ctx: &egui::Context) {
+        if !self.cloud_logged_in() {
+            return;
+        }
+        let mut sanitized = serde_json::to_value(&self.save).unwrap_or(serde_json::Value::Null);
+        if let Some(obj) = sanitized.as_object_mut() {
+            // Never store auth tokens inside save_json
+            obj.remove("cloud_access_token");
+            obj.remove("cloud_refresh_token");
+        }
+        let (done, total) = progress(&self.data.ores, &self.save.completed, None, None);
+        let rarest = self
+            .rarest_discord_drop()
+            .map(|d| format!("{} ({})", d.ore_name, d.rarity_text))
+            .unwrap_or_default();
+        let display_name = if self.save.profile_name.trim().is_empty() {
+            self.save.cloud_username.clone()
+        } else {
+            self.save.profile_name.trim().to_owned()
+        };
+        let mut keys: Vec<String> = self.save.completed.iter().cloned().collect();
+        keys.sort();
+        let profile = CloudProfile {
+            id: self.save.cloud_user_id.clone(),
+            username: self.save.cloud_username.clone(),
+            display_name,
+            completed_keys: keys,
+            completed_count: done,
+            total_count: total,
+            rarest_drop: rarest,
+            updated_at: String::new(),
+        };
+        self.cloud_busy = true;
+        self.cloud_status = "Uploading save to cloud…".into();
+        self.cloud_error = false;
+        cloud::spawn_upload_save(
+            self.cloud_session(),
+            sanitized,
+            profile,
+            self.cloud_tx.clone(),
+            ctx.clone(),
+        );
+    }
+
+    fn trigger_share_group_drops(&mut self, ctx: &egui::Context) {
+        if !self.cloud_logged_in() {
+            return;
+        }
+        let ore_tiers: HashMap<String, String> = self
+            .data
+            .ores
+            .iter()
+            .map(|o| (completion_key(&o.world, &o.name), displayed_tier(o).to_owned()))
+            .collect();
+        let uid = self.save.cloud_user_id.clone();
+        let uname = if self.save.cloud_username.is_empty() {
+            "Explorer".to_owned()
+        } else {
+            self.save.cloud_username.clone()
+        };
+        let payload: Vec<GroupDrop> = self
+            .save
+            .discord_drops
+            .iter()
+            .take(50)
+            .map(|d| {
+                let tier = ore_tiers.get(&d.ore_key).cloned().unwrap_or_default();
+                GroupDrop {
+                    id: format!("{uid}:{}", d.message_id),
+                    user_id: uid.clone(),
+                    username: uname.clone(),
+                    ore_name: d.ore_name.clone(),
+                    ore_key: d.ore_key.clone(),
+                    world: d.world.clone(),
+                    tier,
+                    variant: d.variant.label().to_owned(),
+                    rarity_text: d.rarity_text.clone(),
+                    rarity_value: d.rarity_value,
+                    blocks_mined: d.blocks_mined,
+                    event: d.event.clone(),
+                    dropped_at: d.timestamp.clone(),
+                    created_at: String::new(),
+                }
+            })
+            .collect();
+        self.cloud_busy = true;
+        self.cloud_status = "Sharing drops to Group Tracker…".into();
+        self.cloud_error = false;
+        cloud::spawn_push_group_drops(
+            self.cloud_session(),
+            payload,
+            self.cloud_tx.clone(),
+            ctx.clone(),
+        );
+    }
+
+    pub(super) fn social(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        t::header(
+            ui,
+            "Social & Cloud",
+            "Sync your save across PCs, add friends, chat in real time, and share drops in Group Tracker.",
+        );
+
+        let prev_tab = self.social_tab;
+        ui.horizontal_wrapped(|ui| {
+            t::segmented(
+                ui,
+                &mut self.social_tab,
+                &[
+                    (SocialTab::Account, "Account & Sync"),
+                    (SocialTab::Friends, "Friends"),
+                    (SocialTab::Chat, "Chat"),
+                    (SocialTab::GroupTracker, "Group Tracker"),
+                ],
+            );
+            if !self.cloud_status.is_empty() {
+                ui.add_space(10.0);
+                ui.label(
+                    RichText::new(&self.cloud_status)
+                        .size(12.0)
+                        .color(if self.cloud_error {
+                            t::danger()
+                        } else {
+                            t::muted()
+                        }),
+                );
+            }
+        });
+        if self.social_tab != prev_tab && self.cloud_logged_in() {
+            let sess = self.cloud_session();
+            match self.social_tab {
+                SocialTab::Friends => {
+                    cloud::spawn_fetch_friends(sess, self.cloud_tx.clone(), ctx.clone());
+                }
+                SocialTab::Chat => {
+                    cloud::spawn_fetch_messages(
+                        sess,
+                        self.cloud_chat_peer.clone(),
+                        self.cloud_tx.clone(),
+                        ctx.clone(),
+                    );
+                }
+                SocialTab::GroupTracker => {
+                    cloud::spawn_fetch_friends(sess.clone(), self.cloud_tx.clone(), ctx.clone());
+                    cloud::spawn_fetch_group_drops(sess, self.cloud_tx.clone(), ctx.clone());
+                }
+                SocialTab::Account => {}
+            }
+        }
+        ui.add_space(12.0);
+
+        if !self.cloud_logged_in() && self.social_tab != SocialTab::Account {
+            t::card().inner_margin(Margin::same(18)).show(ui, |ui| {
+                ui.set_width(ui.available_width().min(540.0));
+                ui.label(
+                    RichText::new("Sign in or create a free account in Account & Sync to use Friends, Chat, and Group Tracker.")
+                        .color(t::muted()),
+                );
+                ui.add_space(10.0);
+                if t::primary_button(ui, "Go to Account & Sync").clicked() {
+                    self.social_tab = SocialTab::Account;
+                }
+            });
+            return;
+        }
+
+        match self.social_tab {
+            SocialTab::Account => self.social_account(ui, &ctx),
+            SocialTab::Friends => self.social_friends(ui, &ctx),
+            SocialTab::Chat => self.social_chat(ui, &ctx),
+            SocialTab::GroupTracker => self.social_group_tracker(ui, &ctx),
+        }
+    }
+
+    fn social_account(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        ScrollArea::vertical()
+            .id_salt("social-account")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let max_w = ui.available_width().min(620.0);
+                ui.set_max_width(max_w);
+
+                if self.cloud_logged_in() {
+                    t::card().inner_margin(Margin::same(18)).show(ui, |ui| {
+                        ui.set_width((max_w - 38.0).max(220.0));
+                        t::section(ui, "Connected Account");
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!("@{}", self.save.cloud_username))
+                                    .size(18.0)
+                                    .strong()
+                                    .color(t::accent()),
+                            );
+                            if !self.save.cloud_email.is_empty() {
+                                ui.label(
+                                    RichText::new(format!("·  {}", self.save.cloud_email))
+                                        .size(13.0)
+                                        .color(t::muted()),
+                                );
+                            }
+                        });
+                        ui.add_space(12.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !self.cloud_busy,
+                                    egui::Button::new("☁  Upload Save to Cloud"),
+                                )
+                                .clicked()
+                            {
+                                self.trigger_cloud_upload(ctx);
+                            }
+                            if ui
+                                .add_enabled(
+                                    !self.cloud_busy,
+                                    egui::Button::new("⬇  Download Save from Cloud"),
+                                )
+                                .clicked()
+                            {
+                                self.cloud_busy = true;
+                                self.cloud_status = "Downloading cloud save…".into();
+                                self.cloud_error = false;
+                                cloud::spawn_download_save(
+                                    self.cloud_session(),
+                                    self.cloud_tx.clone(),
+                                    ctx.clone(),
+                                );
+                            }
+                            if ui
+                                .add_enabled(
+                                    !self.cloud_busy,
+                                    egui::Button::new("📡  Share Drops to Group"),
+                                )
+                                .clicked()
+                            {
+                                self.trigger_share_group_drops(ctx);
+                            }
+                        });
+                        ui.add_space(10.0);
+                        ui.label(
+                            RichText::new(
+                                "Upload your save before switching PCs, then sign in on your new PC and click Download Save from Cloud.",
+                            )
+                            .size(12.0)
+                            .color(t::faint()),
+                        );
+                        ui.add_space(12.0);
+                        if t::danger_button(ui, "Sign Out").clicked() {
+                            self.save.cloud_access_token.clear();
+                            self.save.cloud_refresh_token.clear();
+                            self.save.cloud_user_id.clear();
+                            self.save.cloud_email.clear();
+                            self.save.cloud_username.clear();
+                            self.cloud_friends.clear();
+                            self.cloud_messages.clear();
+                            self.cloud_group_drops.clear();
+                            self.cloud_status = "Signed out.".into();
+                            self.cloud_error = false;
+                            self.persist();
+                        }
+                    });
+                } else {
+                    t::card().inner_margin(Margin::same(18)).show(ui, |ui| {
+                        ui.set_width((max_w - 38.0).max(220.0));
+                        t::segmented(
+                            ui,
+                            &mut self.cloud_signup_mode,
+                            &[(false, "Sign In"), (true, "Create Account")],
+                        );
+                        ui.add_space(12.0);
+
+                        if self.cloud_signup_mode {
+                            ui.label(RichText::new("Username (unique, for friends & chat)").size(12.5).color(t::muted()));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.cloud_username_input)
+                                    .desired_width(320.0)
+                                    .hint_text("e.g. gregvreg"),
+                            );
+                            ui.add_space(8.0);
+                        }
+
+                        ui.label(RichText::new("Email").size(12.5).color(t::muted()));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.cloud_email_input)
+                                .desired_width(320.0)
+                                .hint_text("you@example.com"),
+                        );
+                        ui.add_space(8.0);
+
+                        ui.label(RichText::new("Password (min 6 characters)").size(12.5).color(t::muted()));
+                        let pw_resp = ui.add(
+                            egui::TextEdit::singleline(&mut self.cloud_password_input)
+                                .password(true)
+                                .desired_width(320.0)
+                                .hint_text("••••••••"),
+                        );
+                        let submit_enter = pw_resp.lost_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        ui.add_space(12.0);
+
+                        let label = if self.cloud_busy {
+                            "Connecting…"
+                        } else if self.cloud_signup_mode {
+                            "Create Account"
+                        } else {
+                            "Sign In"
+                        };
+                        let clicked = ui
+                            .add_enabled(!self.cloud_busy, egui::Button::new(RichText::new(label).strong()))
+                            .clicked()
+                            || (submit_enter && !self.cloud_busy);
+                        if clicked {
+                            self.cloud_busy = true;
+                            self.cloud_error = false;
+                            if self.cloud_signup_mode {
+                                self.cloud_status = "Creating account…".into();
+                                cloud::spawn_sign_up(
+                                    self.cloud_email_input.clone(),
+                                    self.cloud_password_input.clone(),
+                                    self.cloud_username_input.clone(),
+                                    self.save.profile_name.clone(),
+                                    self.cloud_tx.clone(),
+                                    ctx.clone(),
+                                );
+                            } else {
+                                self.cloud_status = "Signing in…".into();
+                                cloud::spawn_sign_in(
+                                    self.cloud_email_input.clone(),
+                                    self.cloud_password_input.clone(),
+                                    self.save.profile_name.clone(),
+                                    self.cloud_tx.clone(),
+                                    ctx.clone(),
+                                );
+                            }
+                        }
+                    });
+                }
+            });
+    }
+
+    fn social_friends(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.cloud_add_friend_input)
+                    .desired_width(220.0)
+                    .hint_text("Friend's @username…"),
+            );
+            if t::primary_button(ui, "Add Friend").clicked() && !self.cloud_busy {
+                let target = self.cloud_add_friend_input.trim().trim_start_matches('@').to_owned();
+                if !target.is_empty() {
+                    self.cloud_busy = true;
+                    self.cloud_status = format!("Sending request to @{target}…");
+                    cloud::spawn_add_friend_by_username(
+                        self.cloud_session(),
+                        target,
+                        self.cloud_tx.clone(),
+                        ctx.clone(),
+                    );
+                    self.cloud_add_friend_input.clear();
+                }
+            }
+            if ui.button("↻ Refresh").clicked() {
+                cloud::spawn_fetch_friends(self.cloud_session(), self.cloud_tx.clone(), ctx.clone());
+            }
+        });
+        ui.add_space(10.0);
+
+        let friends = self.cloud_friends.clone();
+        let incoming: Vec<_> = friends
+            .iter()
+            .filter(|f| f.status == "pending" && f.is_incoming)
+            .collect();
+        let outgoing: Vec<_> = friends
+            .iter()
+            .filter(|f| f.status == "pending" && !f.is_incoming)
+            .collect();
+        let accepted: Vec<_> = friends.iter().filter(|f| f.status == "accepted").collect();
+
+        ScrollArea::vertical()
+            .id_salt("social-friends-list")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let max_w = ui.available_width().min(720.0);
+                ui.set_max_width(max_w);
+
+                if !incoming.is_empty() {
+                    t::section(ui, &format!("Incoming Requests ({})", incoming.len()));
+                    for f in incoming {
+                        t::card().inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+                            ui.set_width((max_w - 30.0).max(220.0));
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("@{}", f.profile.username))
+                                        .size(14.5)
+                                        .strong()
+                                        .color(t::text()),
+                                );
+                                ui.label(
+                                    RichText::new(&f.profile.display_name)
+                                        .size(12.5)
+                                        .color(t::muted()),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if t::danger_button(ui, "Decline").clicked() {
+                                        cloud::spawn_remove_friend(
+                                            self.cloud_session(),
+                                            f.friendship_id.clone(),
+                                            self.cloud_tx.clone(),
+                                            ctx.clone(),
+                                        );
+                                    }
+                                    if t::primary_button(ui, "Accept").clicked() {
+                                        cloud::spawn_accept_friend(
+                                            self.cloud_session(),
+                                            f.friendship_id.clone(),
+                                            self.cloud_tx.clone(),
+                                            ctx.clone(),
+                                        );
+                                    }
+                                });
+                            });
+                        });
+                        ui.add_space(6.0);
+                    }
+                    ui.add_space(8.0);
+                }
+
+                t::section(ui, &format!("Friends ({})", accepted.len()));
+                if accepted.is_empty() {
+                    ui.label(
+                        RichText::new("No friends added yet. Search by @username above!")
+                            .color(t::faint()),
+                    );
+                } else {
+                    for f in accepted {
+                        t::card().inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+                            ui.set_width((max_w - 30.0).max(220.0));
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(format!("@{}", f.profile.username))
+                                                .size(15.0)
+                                                .strong()
+                                                .color(t::text()),
+                                        );
+                                        if f.profile.total_count > 0 {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "·  {}/{} blocks",
+                                                    f.profile.completed_count,
+                                                    f.profile.total_count
+                                                ))
+                                                .size(12.0)
+                                                .color(t::accent()),
+                                            );
+                                        }
+                                    });
+                                    if !f.profile.rarest_drop.is_empty() {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "Rarest: {}",
+                                                f.profile.rarest_drop
+                                            ))
+                                            .size(11.5)
+                                            .color(t::gold()),
+                                        );
+                                    }
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.small_button("✕").on_hover_text("Remove friend").clicked() {
+                                        cloud::spawn_remove_friend(
+                                            self.cloud_session(),
+                                            f.friendship_id.clone(),
+                                            self.cloud_tx.clone(),
+                                            ctx.clone(),
+                                        );
+                                    }
+                                    if ui.button("Chat").clicked() {
+                                        self.cloud_chat_peer = Some(f.profile.id.clone());
+                                        self.social_tab = SocialTab::Chat;
+                                        cloud::spawn_fetch_messages(
+                                            self.cloud_session(),
+                                            self.cloud_chat_peer.clone(),
+                                            self.cloud_tx.clone(),
+                                            ctx.clone(),
+                                        );
+                                    }
+                                    if t::primary_button(ui, "Compare").clicked() {
+                                        self.friend_name = format!("@{}", f.profile.username);
+                                        self.friend_completed =
+                                            f.profile.completed_keys.iter().cloned().collect();
+                                        self.friend_loaded = true;
+                                        self.friend_status = format!(
+                                            "Live cloud comparison with @{}",
+                                            f.profile.username
+                                        );
+                                        self.friend_compare_open = true;
+                                    }
+                                });
+                            });
+                        });
+                        ui.add_space(6.0);
+                    }
+                }
+
+                if !outgoing.is_empty() {
+                    ui.add_space(10.0);
+                    t::section(ui, &format!("Pending Sent ({})", outgoing.len()));
+                    for f in outgoing {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("@{} (pending)", f.profile.username))
+                                    .size(12.5)
+                                    .color(t::muted()),
+                            );
+                            if ui.small_button("Cancel").clicked() {
+                                cloud::spawn_remove_friend(
+                                    self.cloud_session(),
+                                    f.friendship_id.clone(),
+                                    self.cloud_tx.clone(),
+                                    ctx.clone(),
+                                );
+                            }
+                        });
+                    }
+                }
+            });
+    }
+
+    fn social_chat(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let accepted: Vec<CloudProfile> = self
+            .cloud_friends
+            .iter()
+            .filter(|f| f.status == "accepted")
+            .map(|f| f.profile.clone())
+            .collect();
+
+        // Channel bar (Global + Friends DMs)
+        let prev_peer = self.cloud_chat_peer.clone();
+        ui.horizontal_wrapped(|ui| {
+            let global_active = self.cloud_chat_peer.is_none();
+            if ui
+                .selectable_label(global_active, RichText::new("# Global Chat").strong())
+                .clicked()
+            {
+                self.cloud_chat_peer = None;
+            }
+            for f in &accepted {
+                let active = self.cloud_chat_peer.as_deref() == Some(f.id.as_str());
+                if ui
+                    .selectable_label(active, format!("@{}", f.username))
+                    .clicked()
+                {
+                    self.cloud_chat_peer = Some(f.id.clone());
+                }
+            }
+            ui.add_space(8.0);
+            if ui.small_button("↻ Refresh").clicked() {
+                cloud::spawn_fetch_messages(
+                    self.cloud_session(),
+                    self.cloud_chat_peer.clone(),
+                    self.cloud_tx.clone(),
+                    ctx.clone(),
+                );
+            }
+        });
+        if self.cloud_chat_peer != prev_peer {
+            self.cloud_messages.clear();
+            cloud::spawn_fetch_messages(
+                self.cloud_session(),
+                self.cloud_chat_peer.clone(),
+                self.cloud_tx.clone(),
+                ctx.clone(),
+            );
+        }
+        ui.add_space(8.0);
+
+        let chat_h = (ui.available_height() - 52.0).max(180.0);
+        t::card().inner_margin(Margin::same(12)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ScrollArea::vertical()
+                .id_salt("social-chat-feed")
+                .max_height(chat_h)
+                .stick_to_bottom(true)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if self.cloud_messages.is_empty() {
+                        ui.label(
+                            RichText::new("No messages yet. Say hello!")
+                                .size(12.5)
+                                .color(t::faint()),
+                        );
+                    } else {
+                        for m in &self.cloud_messages {
+                            let is_me = m.sender_id == self.save.cloud_user_id;
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new(format!("@{}", m.sender_name))
+                                        .size(12.5)
+                                        .strong()
+                                        .color(if is_me { t::accent() } else { t::gold() }),
+                                );
+                                ui.label(
+                                    RichText::new(&m.body)
+                                        .size(13.0)
+                                        .color(t::text()),
+                                );
+                            });
+                            ui.add_space(4.0);
+                        }
+                    }
+                });
+        });
+
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let input_w = (ui.available_width() - 88.0).max(160.0);
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut self.cloud_chat_input)
+                    .desired_width(input_w)
+                    .hint_text("Write a message…"),
+            );
+            let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (t::primary_button(ui, "Send").clicked() || enter)
+                && !self.cloud_chat_input.trim().is_empty()
+            {
+                let msg = std::mem::take(&mut self.cloud_chat_input);
+                cloud::spawn_send_message(
+                    self.cloud_session(),
+                    self.cloud_chat_peer.clone(),
+                    msg,
+                    self.cloud_tx.clone(),
+                    ctx.clone(),
+                );
+            }
+        });
+    }
+
+    fn social_group_tracker(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        ui.horizontal_wrapped(|ui| {
+            t::segmented(
+                ui,
+                &mut self.cloud_group_friends_only,
+                &[(true, "Friends + Me"), (false, "Everyone")],
+            );
+            ui.add_space(8.0);
+            if t::primary_button(ui, "Share My Drops").clicked() && !self.cloud_busy {
+                self.trigger_share_group_drops(ctx);
+            }
+            if ui.button("↻ Refresh").clicked() {
+                cloud::spawn_fetch_group_drops(
+                    self.cloud_session(),
+                    self.cloud_tx.clone(),
+                    ctx.clone(),
+                );
+            }
+        });
+        ui.add_space(10.0);
+
+        let friend_ids: HashSet<&str> = self
+            .cloud_friends
+            .iter()
+            .filter(|f| f.status == "accepted")
+            .map(|f| f.profile.id.as_str())
+            .collect();
+        let drops: Vec<&GroupDrop> = self
+            .cloud_group_drops
+            .iter()
+            .filter(|d| {
+                !self.cloud_group_friends_only
+                    || d.user_id == self.save.cloud_user_id
+                    || friend_ids.contains(d.user_id.as_str())
+            })
+            .collect();
+
+        if drops.is_empty() {
+            t::card().inner_margin(Margin::same(16)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new("No group drops yet. Click 'Share My Drops' to post your Tracker drops for your friends!")
+                        .color(t::muted()),
+                );
+            });
+            return;
+        }
+
+        if let Some(best) = drops
+            .iter()
+            .max_by(|a, b| a.rarity_value.total_cmp(&b.rarity_value))
+        {
+            t::card().inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+                ui.set_width(ui.available_width().min(660.0));
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("🏆 Group Rarest:").strong().color(t::gold()));
+                    ui.label(
+                        RichText::new(format!(
+                            "@{} — {} ({})",
+                            best.username, best.ore_name, best.rarity_text
+                        ))
+                        .strong()
+                        .color(t::text()),
+                    );
+                    ui.label(
+                        RichText::new(format!("·  {} total group drops", drops.len()))
+                            .size(12.0)
+                            .color(t::muted()),
+                    );
+                });
+            });
+            ui.add_space(10.0);
+        }
+
+        let card_w = ui.available_width().min(660.0);
+        ScrollArea::vertical()
+            .id_salt("social-group-drops")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                for d in drops {
+                    let stripe_grad = t::tier_gradient(&d.tier);
+                    let stripe_col = if d.tier.is_empty() {
+                        t::accent()
+                    } else {
+                        tier_color(&d.tier)
+                    };
+                    let resp = Frame::new()
+                        .fill(t::card_bg())
+                        .stroke(Stroke::new(1.0_f32, t::border()))
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(Margin {
+                            left: 16,
+                            right: 14,
+                            top: 10,
+                            bottom: 10,
+                        })
+                        .show(ui, |ui| {
+                            ui.set_width((card_w - 32.0).max(240.0));
+                            ui.horizontal(|ui| {
+                                t::ore_icon(ui, &self.icons, &d.ore_name, 30.0);
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(
+                                            RichText::new(format!("@{}", d.username))
+                                                .size(12.5)
+                                                .strong()
+                                                .color(t::accent()),
+                                        );
+                                        let prefix = if d.variant == "Normal" || d.variant.is_empty() {
+                                            String::new()
+                                        } else {
+                                            format!("{} ", d.variant)
+                                        };
+                                        let title = format!("{prefix}{}", d.ore_name);
+                                        if let Some((c1, c2)) = t::tier_gradient(&d.tier) {
+                                            ui.label(t::gradient_layout_job(
+                                                &title,
+                                                FontId::proportional(14.5),
+                                                c1,
+                                                c2,
+                                            ));
+                                        } else {
+                                            ui.label(
+                                                RichText::new(title)
+                                                    .size(14.5)
+                                                    .strong()
+                                                    .color(t::text()),
+                                            );
+                                        }
+                                        if !d.tier.is_empty() {
+                                            t::tier_badge(ui, &d.tier, tier_color(&d.tier));
+                                        }
+                                    });
+                                    let mut meta = format!("{}  ·  {}", d.rarity_text, d.world);
+                                    if !d.dropped_at.is_empty() {
+                                        meta.push_str(&format!(
+                                            "  ·  {}",
+                                            format_obtained_timestamp(&d.dropped_at)
+                                        ));
+                                    }
+                                    ui.label(RichText::new(meta).size(11.5).color(t::muted()));
+                                });
+                            });
+                        });
+                    let r = resp.response.rect;
+                    let stripe = Rect::from_min_max(
+                        egui::pos2(r.left() + 1.0, r.top() + 3.0),
+                        egui::pos2(r.left() + 5.0, r.bottom() - 3.0),
+                    );
+                    if let Some((c1, c2)) = stripe_grad {
+                        t::paint_gradient_bar(ui, stripe, c1, c2, true);
+                    } else {
+                        ui.painter()
+                            .rect_filled(stripe, CornerRadius::same(2), stripe_col);
+                    }
+                }
+            });
+    }
+}

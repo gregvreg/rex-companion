@@ -1,0 +1,16 @@
+name: Supabase Keep-Alive
+
+on:
+  schedule:
+    # Ping every 4 days so the free Supabase project stays awake 24/7
+    - cron: "0 12 */4 * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase Auth Health
+        run: |
+          curl -fsS "https://jfzviyexmkuljctlyfam.supabase.co/auth/v1/health" \
+            -H "apikey: sb_publishable_-n0s77NqDEfqKBQ-cOWJeg_9ek6-S-_" || true

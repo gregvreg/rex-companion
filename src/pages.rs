@@ -8,11 +8,12 @@ use eframe::egui::{
     RichText, ScrollArea, Sense, Stroke, Ui, Vec2,
 };
 
-const PAGES: [(Page, &str); 7] = [
+const PAGES: [(Page, &str); 8] = [
     (Page::Home, "Home"),
     (Page::Encyclopedia, "Encyclopedia"),
     (Page::Completionist, "Collection"),
     (Page::Tracker, "Tracker"),
+    (Page::Social, "Social & Cloud"),
     (Page::Profile, "Profile & Badges"),
     (Page::Games, "Minigames"),
     (Page::Settings, "Settings"),
@@ -278,6 +279,7 @@ impl App {
                 Page::Encyclopedia => self.encyclopedia(ui),
                 Page::Completionist => self.completionist(ui),
                 Page::Tracker => self.tracker(ui),
+                Page::Social => self.social(ui),
                 Page::Profile => self.profile(ui),
                 Page::Games => self.games(ui),
                 Page::Settings => self.settings(ui),
@@ -991,7 +993,16 @@ impl App {
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     t::section(ui, "Release Logs");
-                    let logs: [(&str, &[&str]); 7] = [
+                    let logs: [(&str, &[&str]); 8] = [
+                        (
+                            "v2.0.0",
+                            &[
+                                "New Social & Cloud tab powered by Supabase: create an account and sync your save across PCs.",
+                                "Friends system: add friends by @username, accept/decline requests, and compare collections in 1 click.",
+                                "Real-time Global Chat & Direct Messages with friends.",
+                                "Group Tracker: share your Discord Tracker drops and view a live feed + rarest leaderboard with your friends.",
+                            ],
+                        ),
                         (
                             "v1.5.0",
                             &[
