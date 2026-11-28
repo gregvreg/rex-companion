@@ -1,14 +1,17 @@
 <div align="center">
 
-# ⛏️ REx: Reincarnated Companion
+<img src="assets/icon.png" alt="REx Companion Logo" width="96" />
 
-### A fast, native desktop companion for exploring, collecting, and auto-tracking every block in **REx: Reincarnated** (Linux & Windows).
+# REx: Reincarnated Companion
 
-Built with **Rust** and **egui** — comes with a bundled block spreadsheet so it works out of the box, and lets you load your own `.xlsx` at any time.
+### A fast, native desktop companion for exploring, collecting, auto-tracking, and sharing your progress in **REx: Reincarnated** (Linux & Windows).
+
+Built with **Rust** and **egui** — comes with a bundled block spreadsheet so it works out of the box, built-in auto-updates, an always-on-top overlay HUD, and optional **Supabase Cloud & Social** features.
 
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-informational)
 ![UI](https://img.shields.io/badge/UI-egui%20%2F%20eframe-blue)
+![Version](https://img.shields.io/badge/Version-v2.0.3-blueviolet)
 
 </div>
 
@@ -17,7 +20,8 @@ Built with **Rust** and **egui** — comes with a bundled block spreadsheet so i
 ## 🧭 Contents
 
 - [✨ Features](#-features)
-- [🚀 Installation](#-installation)
+- [☁️ Social & Cloud (v2.0)](#-social--cloud-v20)
+- [🚀 Installation & Updates](#-installation--updates)
 - [📊 Spreadsheet Data (`.xlsx`)](#-spreadsheet-data-xlsx)
 - [🤖 Discord Tracker Auto-Sync](#-discord-tracker-auto-sync)
 - [🎲 Variant Odds](#-variant-odds)
@@ -30,23 +34,39 @@ Built with **Rust** and **egui** — comes with a bundled block spreadsheet so i
 
 | | |
 | --- | --- |
-| 📚 **Encyclopedia** | Browse, search, and filter every block by world, rarity tier, and event. Supports keyboard shortcuts (`/` search, `↑`/`↓` navigate, `Space` toggle obtained). |
-| ✅ **Collection, Variants & Wishlist** | Track completion across worlds and layers (with `Obtenu le` timestamps from Discord), unlock **⚡ Ionized** & **🌌 Spectral** variant badges, pin **★ Hunting Targets**, and see **Best Layers to Hunt** recommendations. |
-| 🤖 **Tracker (Discord Auto-Sync)** | Connect a read-only Discord bot to auto-check mined blocks & variants, browse Discord-style drop cards with Rarity/Blocks Mined/Event/Loadout, and get desktop notifications. |
-| 🎨 **Themes, Gradients & Performance** | Custom rarity tier colors & gradients (`Imaginary`, `Zenith`), multiple app themes, and an **Images & Performance** mode (**Classic**, **Static GIFs**, or **No Images**). |
-| 🪪 **Profile & Badges** | Unlock world/layer badges, customize your avatar, and export shareable profile cards. |
-| 🎮 **Higher or Lower** | Test your rarity knowledge and track your best streak. |
-
-All progress, variants, wishlist, Discord drop history, custom artwork links, and settings are saved locally and can be exported/imported via **Settings → Backup & Restore**.
+| 🏠 **Home Dashboard** | Quick shortcuts to every section, in-app release changelog, and credits. |
+| 📚 **Encyclopedia** | Browse, search, and filter every block by world, rarity tier, and event. Resizable list/details split, large block artwork preview, recorded **Obtained on** timestamps, and keyboard shortcuts (`/` search, `↑`/`↓` navigate, `Space` toggle obtained). |
+| ✅ **Collection, Variants & Wishlist** | Responsive world & layer column grids (with **Cave Exclusive** grouping and `Obtained on` timestamps), **⚡ Ionized** & **🌌 Spectral** variant tracking, **★ Hunting Targets** (Wishlist), and **Best Layers to Hunt** recommendations. |
+| 🤖 **Tracker, Analytics & Sessions** | Connect a read-only Discord bot to auto-check mined blocks & variants, browse Discord-style drop cards (preserving Rarity Tier colors on Ionized/Spectral drops), filter by World/Tier/Variant, view **Daily/Weekly Timeline Charts**, **Tier/World Breakdowns**, a **Luck Meter** (rarity vs `Blocks Mined`), and time **Farm Sessions** with history. |
+| ◱ **Compact Overlay Mode** | One-click **Always-on-top** compact HUD over Roblox showing your latest Tracker drop, *Hunting Targets* with quick check-off, and active Farm Session timer. |
+| ☁️ **Social & Cloud** | Create a free account to sync saves across PCs, add friends by `@username`, view friends' profiles & badges, compare collections in 1 click, chat in `# Global Chat` or DMs with emojis, and share drops in **Group Tracker**. |
+| 🪪 **Profile, Badges & Share Card** | Unlock world & layer trophies, display toggleable **Rarest Ore Today / Week / Month / Year**, customize avatar & favorite blocks, compare collections with friends (`REX1:` code or `.json`), and export clean Shareable Profile Cards to clipboard or PNG. |
+| 🎮 **5 Minigames** | **Higher or Lower**, **Memory Match** (Easy / Medium / Hard), **Rarity Guesser** (`10M`–`50B` precision slider), **Guess the World / Layer** (Endless Streak), and **Zoomed / Silhouette Quiz** — always displaying static block icons even in *No Images* mode. |
+| 🎨 **Themes, Fonts & Performance** | 17 App Themes (including 6 **REx Rarity Tier** themes: *Transcendent*, *Enigmatic*, *Unfathomable*, *Otherworldly*, *Imaginary*, *Zenith*), custom UI fonts, **Images & Performance** modes (*Classic*, *Static GIFs*, *No Images*), Backup & Restore, and 2-step *Erase All Data*. |
 
 ---
 
-## 🚀 Installation
+## ☁️ Social & Cloud (v2.0)
+
+Open **Social & Cloud** in the sidebar to:
+- **Account & Sync**: Create an account or sign in, click **Upload Save to Cloud** on one PC and **Download Save from Cloud** on another. Your full save (`cloud_saves`) is strictly private via PostgreSQL Row Level Security (RLS).
+- **Friends**: Search and add friends by `@username`, accept/decline requests, inspect their full **Profile & Badges**, or click **Compare** for instant 1-click collection comparison.
+- **Chat**: Talk in `# Global Chat` or private DMs with accepted friends, complete with an emoji picker (`😀`) and timestamps.
+- **Group Tracker**: Share your local Discord Tracker drops to a live group feed (*Friends + Me* or *Everyone*) with a **🏆 Group Rarest** banner.
+
+> If you are self-hosting your own Supabase project, run [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL Editor to create all tables, RLS policies, and `GRANT` permissions.
+
+---
+
+## 🚀 Installation & Updates
+
+### 🔄 Built-in Updater (Windows & Linux)
+Once installed, go to **Settings → Updates → Check for Updates** to download and install the latest GitHub Release automatically (with a rate-limit-free `github.com/releases/latest` fallback).
 
 ### 🪟 Windows (Recommended — `.exe` Installer)
 
 1. Download **`rex-companion-v*-windows-x86_64-setup.exe`** from the **[GitHub Releases](https://github.com/gregvreg/rex-companion/releases)** page.
-2. Run the installer (no admin rights required — installs per-user with Start Menu & optional Desktop shortcut, plus the bundled `data\rex-table.xlsx`).
+2. Run the installer (no admin rights required — installs per-user with Start Menu shortcuts, bundled `data\rex-table.xlsx`, and a dedicated **`uninstall.exe`** at the install root).
 3. Alternatively, download **`rex-companion-v*-windows-x86_64.zip`** for a portable version you can extract and run directly.
 
 ### 🐧 Linux — Prebuilt release (no Rust required)
@@ -102,7 +122,7 @@ cd rex-companion
 ./install.sh
 ```
 
-`install.sh` builds the optimized release binary, installs it to `~/.local/bin/rex-companion`, creates an application launcher entry, and copies the default `.xlsx` workbook from `data/` into `~/.local/share/rex-reincarnated/`.
+`install.sh` builds the optimized release binary, installs it to `~/.local/bin/rex-companion`, installs the app icon to both `hicolor` and `pixmaps` with `StartupWMClass=rex-companion` (Wayland/Arch ready), creates the `.desktop` launcher entry, and copies the default `.xlsx` workbook from `data/` into `~/.local/share/rex-reincarnated/`.
 
 To run directly without installing:
 
@@ -187,7 +207,7 @@ Ionized and Spectral odds are calculated from each block's **base rarity** and *
 
 | Location | Contents |
 | --- | --- |
-| `~/.local/share/rex-reincarnated/save.json` | Collection progress, filters, custom links, Discord tracker settings, and records |
+| `~/.local/share/rex-reincarnated/save.json` | Collection progress, filters, sessions, Discord & Cloud settings, and records |
 | `~/.local/share/rex-reincarnated/data-cache.json` | Parsed workbook cache |
 | `~/.local/share/rex-reincarnated/*.xlsx` | Installed default workbook |
 | `~/.cache/rex-reincarnated/block-images/` | Downloaded block artwork |
@@ -200,3 +220,4 @@ Ionized and Spectral odds are calculated from each block's **base rarity** and *
 - 🦀 [Rust](https://www.rust-lang.org/)
 - 🎨 [egui](https://github.com/emilk/egui) & [eframe](https://github.com/emilk/egui/tree/master/crates/eframe)
 - 📄 [calamine](https://github.com/tafia/calamine) for `.xlsx` parsing
+- ☁️ [Supabase](https://supabase.com/) (Auth + PostgreSQL + RLS) for optional Cloud & Social features

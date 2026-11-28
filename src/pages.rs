@@ -994,7 +994,26 @@ impl App {
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     t::section(ui, "Release Logs");
-                    let logs: [(&str, &[&str]); 8] = [
+                    let logs: [(&str, &[&str]); 11] = [
+                        (
+                            "v2.0.3",
+                            &[
+                                "Rate-limit-free updater fallback via github.com/releases/latest (fixes GitHub API HTTP 403 errors).",
+                            ],
+                        ),
+                        (
+                            "v2.0.2",
+                            &[
+                                "Fixed large Cloud Save uploads (curl stdin pipe instead of argv) & duplicate friend HTTP 409 handling.",
+                                "Added View Friend Profile modal (badges, progress, rarest drop) & Chat Emoji Picker with HH:MM timestamps.",
+                            ],
+                        ),
+                        (
+                            "v2.0.1",
+                            &[
+                                "Auto-create missing public.profiles rows for existing accounts & automatic PostgREST schema reload in schema.sql.",
+                            ],
+                        ),
                         (
                             "v2.0.0",
                             &[
