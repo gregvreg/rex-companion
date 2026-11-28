@@ -977,7 +977,15 @@ impl App {
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     t::section(ui, "Release Logs");
-                    let logs: [(&str, &[&str]); 12] = [
+                    let logs: [(&str, &[&str]); 13] = [
+                        (
+                            "v2.1.1",
+                            &[
+                                "Profile & Badges: the entire page now scrolls smoothly, and Layer Badges automatically scale & wrap onto new rows without overflowing off-screen.",
+                                "Automatic Cloud Sync: changes auto-upload to Supabase in the background (3s debounce) and your cloud save auto-downloads every time you launch the app.",
+                                "Layer Bomb fixes & optimizations: revision-based sync (no more duplicate/conflicting layer texts), clock-skew-free countdown timer, single-writer timeouts, and clean Leave Room (removes you from the room & transfers host if needed).",
+                            ],
+                        ),
                         (
                             "v2.1.0",
                             &[
@@ -2898,6 +2906,10 @@ impl App {
         };
         let ptheme = badges::profile_theme(&self.save.profile_theme);
 
+        ScrollArea::vertical()
+            .id_salt("profile")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
         // Carte de profil style Discord
         Frame::new()
             .fill(ptheme.card_tint)
@@ -3412,10 +3424,6 @@ impl App {
         });
         ui.add_space(10.0);
 
-        ScrollArea::vertical()
-            .id_salt("profile")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
                 // Section Trophées de monde (grands badges)
                 if self.badge_filter == 0 || self.badge_filter == 1 {
                     t::section(ui, "World Badges (Big Trophies)");
@@ -3548,53 +3556,65 @@ impl App {
                                     })
                                     .collect();
 
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                                for (layer, text, ld, lt, got) in &chips {
-                                    let got = *got;
-                                    let accent = badges::layer_accent(world, layer);
-                                    let resp = Frame::new()
-                                        .fill(if got {
-                                            accent.gamma_multiply(0.12)
-                                        } else {
-                                            t::sunken()
-                                        })
-                                        .stroke(Stroke::new(
-                                            1.0f32,
-                                            if got {
-                                                accent.gamma_multiply(0.55)
+                            let avail_w = ui.available_width().max(180.0);
+                            let (lcols, lcol_w) = grid(avail_w, 175.0, 8.0);
+                            let inner_w = (lcol_w - 22.0).max(90.0);
+                            for row in chips.chunks(lcols) {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                                    for (layer, text, ld, lt, got) in row {
+                                        let got = *got;
+                                        let accent = badges::layer_accent(world, layer);
+                                        let resp = Frame::new()
+                                            .fill(if got {
+                                                accent.gamma_multiply(0.12)
                                             } else {
-                                                t::border()
-                                            },
-                                        ))
-                                        .corner_radius(CornerRadius::same(8))
-                                        .inner_margin(Margin::symmetric(10, 6))
-                                        .show(ui, |ui| {
-                                            ui.horizontal(|ui| {
-                                                let (lrect, _) = ui.allocate_exact_size(
-                                                    Vec2::splat(24.0),
-                                                    Sense::hover(),
-                                                );
-                                                badges::paint_layer_badge(
-                                                    ui, lrect, world, layer, got,
-                                                );
-                                                ui.label(
-                                                    RichText::new(text).size(12.5).color(if got {
-                                                        t::text()
-                                                    } else {
-                                                        t::muted()
-                                                    }),
-                                                );
-                                            });
-                                        })
-                                        .response;
-                                    resp.on_hover_text(if got {
-                                        format!("Badge unlocked · {layer} ({world})")
-                                    } else {
-                                        format!("{layer} ({world}): {ld} / {lt} blocks")
-                                    });
-                                }
-                            });
+                                                t::sunken()
+                                            })
+                                            .stroke(Stroke::new(
+                                                1.0f32,
+                                                if got {
+                                                    accent.gamma_multiply(0.55)
+                                                } else {
+                                                    t::border()
+                                                },
+                                            ))
+                                            .corner_radius(CornerRadius::same(8))
+                                            .inner_margin(Margin::symmetric(10, 6))
+                                            .show(ui, |ui| {
+                                                ui.set_width(inner_w);
+                                                ui.horizontal(|ui| {
+                                                    let (lrect, _) = ui.allocate_exact_size(
+                                                        Vec2::splat(24.0),
+                                                        Sense::hover(),
+                                                    );
+                                                    badges::paint_layer_badge(
+                                                        ui, lrect, world, layer, got,
+                                                    );
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(text).size(12.0).color(
+                                                                if got {
+                                                                    t::text()
+                                                                } else {
+                                                                    t::muted()
+                                                                },
+                                                            ),
+                                                        )
+                                                        .truncate(),
+                                                    );
+                                                });
+                                            })
+                                            .response;
+                                        resp.on_hover_text(if got {
+                                            format!("Badge unlocked · {layer} ({world})")
+                                        } else {
+                                            format!("{layer} ({world}): {ld} / {lt} blocks")
+                                        });
+                                    }
+                                });
+                                ui.add_space(6.0);
+                            }
                         });
                         ui.add_space(10.0);
                     }

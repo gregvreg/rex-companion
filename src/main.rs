@@ -326,6 +326,9 @@ struct App {
     cloud_reply_to: Option<(String, String)>,
     cloud_ore_picker_open: bool,
     cloud_ore_search: String,
+    cloud_dirty_at: std::cell::Cell<Option<Instant>>,
+    cloud_applying_remote: std::cell::Cell<bool>,
+    cloud_startup_sync: bool,
     bomb_mode: bomb::BombMode,
     bomb_solo_active: bool,
     bomb_solo_over: bool,
@@ -342,6 +345,11 @@ struct App {
     bomb_feedback: String,
     bomb_focus_input: bool,
     bomb_next_poll: Instant,
+    bomb_joining: bool,
+    bomb_poll_inflight: bool,
+    bomb_turn_rev: u64,
+    bomb_turn_started: Instant,
+    bomb_timeout_sent_rev: u64,
     backup_status: String,
     update_tx: Sender<updater::UpdateEvent>,
     update_rx: Receiver<updater::UpdateEvent>,
@@ -1590,6 +1598,9 @@ impl App {
             cloud_reply_to: None,
             cloud_ore_picker_open: false,
             cloud_ore_search: String::new(),
+            cloud_dirty_at: std::cell::Cell::new(None),
+            cloud_applying_remote: std::cell::Cell::new(false),
+            cloud_startup_sync: false,
             bomb_mode: bomb::BombMode::Solo,
             bomb_solo_active: false,
             bomb_solo_over: false,
@@ -1606,6 +1617,11 @@ impl App {
             bomb_feedback: String::new(),
             bomb_focus_input: false,
             bomb_next_poll: Instant::now(),
+            bomb_joining: false,
+            bomb_poll_inflight: false,
+            bomb_turn_rev: 0,
+            bomb_turn_started: Instant::now(),
+            bomb_timeout_sent_rev: 0,
             backup_status: String::new(),
             update_tx,
             update_rx,
@@ -1623,7 +1639,17 @@ impl App {
         }
         a.start_memory_game();
         a.start_guesser_game();
+        // Write initial local save without triggering a redundant cloud upload before startup download
+        a.cloud_applying_remote.set(true);
         a.persist();
+        a.cloud_applying_remote.set(false);
+        if a.cloud_logged_in() {
+            let sess = a.cloud_session();
+            a.cloud_startup_sync = true;
+            a.cloud_status = "Syncing from cloud…".into();
+            cloud::spawn_download_save(sess.clone(), a.cloud_tx.clone(), ctx.clone());
+            cloud::spawn_fetch_friends(sess, a.cloud_tx.clone(), ctx.clone());
+        }
         a
     }
     fn spawn_workbook_load(&mut self, ctx: &egui::Context, p: PathBuf) {
@@ -1921,6 +1947,10 @@ impl App {
     fn persist(&self) {
         if let Ok(b) = serde_json::to_vec_pretty(&self.save) {
             let _ = fs::write(&self.save_path, b);
+        }
+        if !self.cloud_applying_remote.get() && self.cloud_logged_in() {
+            self.cloud_dirty_at
+                .set(Some(Instant::now() + Duration::from_secs(3)));
         }
     }
     fn rarest_discord_drop(&self) -> Option<&discord::DiscordDrop> {

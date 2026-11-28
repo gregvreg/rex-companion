@@ -33,10 +33,11 @@ impl App {
 
     pub(super) fn poll_cloud(&mut self, ctx: &egui::Context) {
         let mut signed_in_now = false;
+        let mut auto_upload_initial = false;
         while let Ok(ev) = self.cloud_rx.try_recv() {
-            self.cloud_busy = false;
             match ev {
                 CloudEvent::SignedIn(sess) => {
+                    self.cloud_busy = false;
                     self.save.cloud_access_token = sess.access_token;
                     self.save.cloud_refresh_token = sess.refresh_token;
                     self.save.cloud_user_id = sess.user_id;
@@ -44,8 +45,10 @@ impl App {
                     self.save.cloud_username = sess.username;
                     self.cloud_password_input.clear();
                     self.cloud_error = false;
-                    self.cloud_status = format!("Signed in as @{}", self.save.cloud_username);
+                    self.cloud_status = format!("Signed in as @{} — syncing…", self.save.cloud_username);
+                    self.cloud_applying_remote.set(true);
                     self.persist();
+                    self.cloud_applying_remote.set(false);
                     signed_in_now = true;
                 }
                 CloudEvent::TokenRefreshed {
@@ -54,17 +57,36 @@ impl App {
                 } => {
                     self.save.cloud_access_token = access_token;
                     self.save.cloud_refresh_token = refresh_token;
+                    self.cloud_applying_remote.set(true);
                     self.persist();
+                    self.cloud_applying_remote.set(false);
                 }
                 CloudEvent::Status(msg) => {
+                    self.cloud_busy = false;
                     self.cloud_error = false;
                     self.cloud_status = msg;
                 }
                 CloudEvent::Error(err) => {
+                    self.cloud_busy = false;
+                    self.cloud_startup_sync = false;
                     self.cloud_error = true;
                     self.cloud_status = err;
                 }
+                CloudEvent::NoCloudSave => {
+                    self.cloud_busy = false;
+                    if self.cloud_startup_sync {
+                        self.cloud_startup_sync = false;
+                        auto_upload_initial = true;
+                    } else {
+                        self.cloud_error = false;
+                        self.cloud_status =
+                            "No cloud save found yet. Click Upload Save first!".into();
+                    }
+                }
                 CloudEvent::SaveDownloaded(val) => {
+                    self.cloud_busy = false;
+                    self.cloud_startup_sync = false;
+                    self.cloud_dirty_at.set(None);
                     match serde_json::from_value::<Save>(val) {
                         Ok(mut remote) => {
                             // Keep local workbook path + active cloud auth session
@@ -92,9 +114,11 @@ impl App {
                                 let src = self.save.profile_avatar.clone();
                                 self.load_avatar(ctx, &src);
                             }
+                            self.cloud_applying_remote.set(true);
                             self.persist();
+                            self.cloud_applying_remote.set(false);
                             self.cloud_error = false;
-                            self.cloud_status = "Cloud save downloaded and applied!".into();
+                            self.cloud_status = "Cloud save synced!".into();
                         }
                         Err(e) => {
                             self.cloud_error = true;
@@ -111,13 +135,65 @@ impl App {
                 CloudEvent::GroupDropsLoaded(drops) => {
                     self.cloud_group_drops = drops;
                 }
-                CloudEvent::BombRoomLoaded(room) => {
+                CloudEvent::BombRoomJoined(room) => {
+                    self.bomb_joining = false;
+                    self.bomb_poll_inflight = false;
+                    self.bomb_turn_rev = room.state_json.rev;
+                    self.bomb_turn_started = Instant::now();
+                    self.bomb_timeout_sent_rev = 0;
+                    self.bomb_input.clear();
+                    self.bomb_feedback.clear();
                     self.bomb_room = Some(room);
+                }
+                CloudEvent::BombRoomPolled(opt_room) => {
+                    self.bomb_poll_inflight = false;
+                    // Never re-enter a room after the user clicked Leave Room
+                    let Some(cur) = self.bomb_room.as_ref() else {
+                        continue;
+                    };
+                    match opt_room {
+                        Some(incoming) if incoming.code == cur.code => {
+                            // Ignore stale GET responses with an older revision than local state
+                            if incoming.state_json.rev >= cur.state_json.rev {
+                                if incoming.state_json.rev > self.bomb_turn_rev {
+                                    self.bomb_turn_rev = incoming.state_json.rev;
+                                    self.bomb_turn_started = Instant::now();
+                                    self.bomb_feedback.clear();
+                                    let my_turn = incoming.status == "playing"
+                                        && incoming
+                                            .state_json
+                                            .players
+                                            .get(incoming.state_json.turn_idx)
+                                            .is_some_and(|p| {
+                                                p.user_id == self.save.cloud_user_id && p.lives > 0
+                                            });
+                                    if my_turn {
+                                        self.bomb_focus_input = true;
+                                    }
+                                }
+                                self.bomb_room = Some(incoming);
+                            }
+                        }
+                        None => {
+                            self.bomb_room = None;
+                            self.bomb_feedback = "Room was closed.".into();
+                        }
+                        _ => {}
+                    }
+                }
+                CloudEvent::BombRoomError(err) => {
+                    self.bomb_joining = false;
+                    self.bomb_poll_inflight = false;
+                    if !err.is_empty() {
+                        self.bomb_feedback = format!("✕ {err}");
+                    }
                 }
             }
         }
         if signed_in_now {
             let sess = self.cloud_session();
+            self.cloud_startup_sync = true;
+            cloud::spawn_download_save(sess.clone(), self.cloud_tx.clone(), ctx.clone());
             cloud::spawn_fetch_friends(sess.clone(), self.cloud_tx.clone(), ctx.clone());
             cloud::spawn_fetch_group_drops(sess.clone(), self.cloud_tx.clone(), ctx.clone());
             cloud::spawn_fetch_messages(
@@ -126,6 +202,23 @@ impl App {
                 self.cloud_tx.clone(),
                 ctx.clone(),
             );
+        }
+        if auto_upload_initial && self.cloud_logged_in() {
+            self.trigger_cloud_upload(ctx);
+        }
+
+        // Automatic debounced cloud save upload after any local change
+        if let Some(due) = self.cloud_dirty_at.get() {
+            if !self.cloud_logged_in() {
+                self.cloud_dirty_at.set(None);
+            } else if !self.cloud_startup_sync && !self.cloud_busy {
+                if Instant::now() >= due {
+                    self.cloud_dirty_at.set(None);
+                    self.trigger_cloud_upload(ctx);
+                } else {
+                    ctx.request_repaint_after(Duration::from_millis(500));
+                }
+            }
         }
 
         // Gentle auto-refresh for Chat & Group Tracker ONLY when on that tab and window is focused

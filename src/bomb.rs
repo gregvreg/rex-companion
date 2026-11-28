@@ -208,16 +208,23 @@ impl App {
 
     pub(super) fn join_bomb_room_by_code(&mut self, ctx: &egui::Context, code: String) {
         if !self.cloud_logged_in() {
-            self.bomb_feedback = "Sign in under Social & Cloud to play Multiplayer!".into();
+            self.bomb_feedback = "✕ Sign in under Social & Cloud to play Multiplayer!".into();
+            return;
+        }
+        let clean = code.trim().to_uppercase();
+        if clean.is_empty() {
             return;
         }
         self.page = Page::Games;
         self.minigame = MiniGame::LayerBomb;
         self.bomb_mode = BombMode::Multiplayer;
-        self.bomb_join_code = code.trim().to_uppercase();
+        self.bomb_join_code = clean.clone();
+        self.bomb_room = None;
+        self.bomb_joining = true;
+        self.bomb_feedback = format!("Joining room {clean}…");
         cloud::spawn_join_bomb_room(
             self.cloud_session(),
-            self.bomb_join_code.clone(),
+            clean,
             self.cloud_tx.clone(),
             ctx.clone(),
         );
@@ -230,6 +237,7 @@ impl App {
             return;
         }
 
+        let prev_mode = self.bomb_mode;
         ui.horizontal_wrapped(|ui| {
             t::segmented(
                 ui,
@@ -245,6 +253,10 @@ impl App {
                 ui.label(RichText::new(format!("Solo Best: {best}")).color(t::gold()));
             }
         });
+        if self.bomb_mode != prev_mode {
+            self.bomb_feedback.clear();
+            self.bomb_input.clear();
+        }
         ui.add_space(10.0);
 
         match self.bomb_mode {
@@ -458,12 +470,13 @@ impl App {
             return;
         }
 
-        // Poll active room every 1.5s when focused
+        // Poll active room every 1.2s with at most 1 request in flight
         if let Some(ref room) = self.bomb_room {
             if ctx.input(|i| i.focused) {
-                ctx.request_repaint_after(Duration::from_millis(200));
-                if Instant::now() >= self.bomb_next_poll {
-                    self.bomb_next_poll = Instant::now() + Duration::from_millis(1500);
+                ctx.request_repaint_after(Duration::from_millis(120));
+                if !self.bomb_poll_inflight && Instant::now() >= self.bomb_next_poll {
+                    self.bomb_next_poll = Instant::now() + Duration::from_millis(1200);
+                    self.bomb_poll_inflight = true;
                     cloud::spawn_fetch_bomb_room(
                         self.cloud_session(),
                         room.code.clone(),
@@ -494,60 +507,87 @@ impl App {
                 );
                 ui.add_space(12.0);
                 ui.horizontal_wrapped(|ui| {
-                    if t::primary_button(ui, "➕  Create Room").clicked() {
-                        let code = random_room_code();
-                        let uname = if self.save.cloud_username.is_empty() {
-                            "Explorer".to_owned()
-                        } else {
-                            self.save.cloud_username.clone()
-                        };
-                        let new_room = BombRoom {
-                            code: code.clone(),
-                            host_id: self.save.cloud_user_id.clone(),
-                            status: "lobby".into(),
-                            state_json: BombRoomState {
-                                players: vec![BombPlayer {
-                                    user_id: self.save.cloud_user_id.clone(),
-                                    username: uname.clone(),
-                                    lives: 2,
-                                    score: 0,
-                                }],
-                                turn_idx: 0,
-                                current_world: String::new(),
-                                current_layer: String::new(),
-                                used_ores: Vec::new(),
-                                turn_deadline_ms: 0,
-                                turn_secs: 12,
-                                round: 0,
-                                last_event: format!("@{uname} created room {code}"),
-                                winner: String::new(),
+                    ui.add_enabled_ui(!self.bomb_joining, |ui| {
+                        if t::primary_button(
+                            ui,
+                            if self.bomb_joining {
+                                "Connecting…"
+                            } else {
+                                "➕  Create Room"
                             },
-                        };
-                        cloud::spawn_create_bomb_room(
-                            self.cloud_session(),
-                            new_room,
-                            self.cloud_tx.clone(),
-                            ctx.clone(),
+                        )
+                        .clicked()
+                        {
+                            let code = random_room_code();
+                            let uname = if self.save.cloud_username.is_empty() {
+                                "Explorer".to_owned()
+                            } else {
+                                self.save.cloud_username.clone()
+                            };
+                            let new_room = BombRoom {
+                                code: code.clone(),
+                                host_id: self.save.cloud_user_id.clone(),
+                                status: "lobby".into(),
+                                state_json: BombRoomState {
+                                    rev: 1,
+                                    players: vec![BombPlayer {
+                                        user_id: self.save.cloud_user_id.clone(),
+                                        username: uname.clone(),
+                                        lives: 2,
+                                        score: 0,
+                                    }],
+                                    turn_idx: 0,
+                                    current_world: String::new(),
+                                    current_layer: String::new(),
+                                    used_ores: Vec::new(),
+                                    turn_deadline_ms: 0,
+                                    turn_secs: 12,
+                                    round: 0,
+                                    last_event: format!("@{uname} created room {code}"),
+                                    winner: String::new(),
+                                },
+                            };
+                            self.bomb_joining = true;
+                            self.bomb_feedback = format!("Creating room {code}…");
+                            cloud::spawn_create_bomb_room(
+                                self.cloud_session(),
+                                new_room,
+                                self.cloud_tx.clone(),
+                                ctx.clone(),
+                            );
+                        }
+                        ui.add_space(12.0);
+                        let code_resp = ui.add(
+                            egui::TextEdit::singleline(&mut self.bomb_join_code)
+                                .desired_width(120.0)
+                                .hint_text("ROOM CODE"),
                         );
-                    }
-                    ui.add_space(12.0);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.bomb_join_code)
-                            .desired_width(120.0)
-                            .hint_text("ROOM CODE"),
-                    );
-                    if ui.button("Join Room").clicked() && !self.bomb_join_code.trim().is_empty() {
-                        cloud::spawn_join_bomb_room(
-                            self.cloud_session(),
-                            self.bomb_join_code.clone(),
-                            self.cloud_tx.clone(),
-                            ctx.clone(),
-                        );
-                    }
+                        let enter = code_resp.lost_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if (ui.button("Join Room").clicked() || enter)
+                            && !self.bomb_join_code.trim().is_empty()
+                        {
+                            let clean = self.bomb_join_code.trim().to_uppercase();
+                            self.bomb_join_code = clean.clone();
+                            self.bomb_joining = true;
+                            self.bomb_feedback = format!("Joining room {clean}…");
+                            cloud::spawn_join_bomb_room(
+                                self.cloud_session(),
+                                clean,
+                                self.cloud_tx.clone(),
+                                ctx.clone(),
+                            );
+                        }
+                    });
                 });
                 if !self.bomb_feedback.is_empty() {
                     ui.add_space(6.0);
-                    ui.label(RichText::new(&self.bomb_feedback).size(12.0).color(t::muted()));
+                    let c = if self.bomb_feedback.starts_with('✕') {
+                        t::danger()
+                    } else {
+                        t::muted()
+                    };
+                    ui.label(RichText::new(&self.bomb_feedback).size(12.0).color(c));
                 }
             });
             return;
@@ -564,6 +604,7 @@ impl App {
                 t::card().inner_margin(Margin::same(16)).show(ui, |ui| {
                     ui.set_width((max_w - 34.0).max(240.0));
                     // Room Header
+                    let mut leave_clicked = false;
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new(format!("💣 Room  {}", room.code))
@@ -574,16 +615,31 @@ impl App {
                         if ui.small_button("📋 Copy Code").clicked() {
                             if let Ok(mut cb) = arboard::Clipboard::new() {
                                 let _ = cb.set_text(room.code.clone());
-                                self.bomb_feedback = format!("Code {} copied!", room.code);
+                                self.bomb_feedback = format!("📋 Code {} copied!", room.code);
                             }
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if t::danger_button(ui, "Leave Room").clicked() {
-                                self.bomb_room = None;
-                                self.bomb_feedback.clear();
+                                leave_clicked = true;
                             }
                         });
                     });
+                    if leave_clicked {
+                        let code = room.code.clone();
+                        self.bomb_room = None;
+                        self.bomb_joining = false;
+                        self.bomb_poll_inflight = false;
+                        self.bomb_timeout_sent_rev = 0;
+                        self.bomb_input.clear();
+                        self.bomb_feedback.clear();
+                        cloud::spawn_leave_bomb_room(
+                            self.cloud_session(),
+                            code,
+                            self.cloud_tx.clone(),
+                            ctx.clone(),
+                        );
+                        return;
+                    }
                     if !room.state_json.last_event.is_empty() {
                         ui.label(
                             RichText::new(&room.state_json.last_event)
@@ -598,6 +654,7 @@ impl App {
                         ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
                         for (idx, pl) in room.state_json.players.iter().enumerate() {
                             let is_turn = room.status == "playing" && room.state_json.turn_idx == idx;
+                            let is_room_host = pl.user_id == room.host_id;
                             Frame::new()
                                 .fill(if is_turn {
                                     t::accent().gamma_multiply(0.16)
@@ -612,8 +669,13 @@ impl App {
                                 .inner_margin(Margin::symmetric(10, 6))
                                 .show(ui, |ui| {
                                     ui.vertical(|ui| {
+                                        let name_lbl = if is_room_host {
+                                            format!("👑 @{}", pl.username)
+                                        } else {
+                                            format!("@{}", pl.username)
+                                        };
                                         ui.label(
-                                            RichText::new(format!("@{}", pl.username))
+                                            RichText::new(name_lbl)
                                                 .size(13.0)
                                                 .strong()
                                                 .color(if pl.lives == 0 {
@@ -675,7 +737,7 @@ impl App {
                                             ctx.clone(),
                                         );
                                         self.bomb_feedback =
-                                            format!("Invite sent to @{}!", f.profile.username);
+                                            format!("📩 Invite sent to @{}!", f.profile.username);
                                     }
                                 }
                             });
@@ -689,6 +751,7 @@ impl App {
                                     p.score = 0;
                                 }
                                 room.status = "playing".into();
+                                room.state_json.rev = room.state_json.rev.saturating_add(1);
                                 room.state_json.turn_idx = 0;
                                 room.state_json.current_world = w;
                                 room.state_json.current_layer = l;
@@ -698,6 +761,11 @@ impl App {
                                 room.state_json.round = 1;
                                 room.state_json.winner.clear();
                                 room.state_json.last_event = "Match started! Good luck!".into();
+                                self.bomb_turn_rev = room.state_json.rev;
+                                self.bomb_turn_started = Instant::now();
+                                self.bomb_timeout_sent_rev = 0;
+                                self.bomb_feedback.clear();
+                                self.bomb_focus_input = true;
                                 self.bomb_room = Some(room.clone());
                                 cloud::spawn_update_bomb_room(
                                     self.cloud_session(),
@@ -713,12 +781,11 @@ impl App {
                             );
                         }
                     } else if room.status == "playing" {
-                        let now_ms = now_epoch_ms();
-                        let rem_secs = room
-                            .state_json
-                            .turn_deadline_ms
-                            .saturating_sub(now_ms) as f32
-                            / 1000.0;
+                        // Clock-skew-free countdown anchored to local Instant when rev changed
+                        let total_secs = room.state_json.turn_secs.max(1) as f32;
+                        let elapsed_secs = self.bomb_turn_started.elapsed().as_secs_f32();
+                        let rem_secs = (total_secs - elapsed_secs).max(0.0);
+
                         let active_player = room
                             .state_json
                             .players
@@ -731,14 +798,18 @@ impl App {
                         paint_bomb_timer(
                             ui,
                             rem_secs,
-                            room.state_json.turn_secs.max(1) as f32,
+                            total_secs,
                             &room.state_json.current_world,
                             &room.state_json.current_layer,
                         );
                         ui.add_space(12.0);
 
-                        // Handle timeout (triggered by active player or host)
-                        if now_ms >= room.state_json.turn_deadline_ms && (is_my_turn || is_host) {
+                        // Single-writer timeout: host handles at 0s; non-host active player only after +2.5s fallback
+                        let should_timeout = self.bomb_timeout_sent_rev != room.state_json.rev
+                            && ((is_host && rem_secs <= 0.0)
+                                || (!is_host && is_my_turn && elapsed_secs >= total_secs + 2.5));
+                        if should_timeout {
+                            self.bomb_timeout_sent_rev = room.state_json.rev;
                             let idx = room.state_json.turn_idx;
                             if let Some(pl) = room.state_json.players.get_mut(idx) {
                                 pl.lives = pl.lives.saturating_sub(1);
@@ -772,6 +843,10 @@ impl App {
                                 room.state_json.turn_deadline_ms =
                                     now_epoch_ms() + room.state_json.turn_secs * 1000;
                             }
+                            room.state_json.rev = room.state_json.rev.saturating_add(1);
+                            self.bomb_turn_rev = room.state_json.rev;
+                            self.bomb_turn_started = Instant::now();
+                            self.bomb_feedback.clear();
                             self.bomb_room = Some(room.clone());
                             cloud::spawn_update_bomb_room(
                                 self.cloud_session(),
@@ -831,8 +906,12 @@ impl App {
                                             room.state_json.current_layer = nl;
                                             room.state_json.turn_deadline_ms =
                                                 now_epoch_ms() + room.state_json.turn_secs * 1000;
+                                            room.state_json.rev =
+                                                room.state_json.rev.saturating_add(1);
                                             room.state_json.last_event =
                                                 format!("✔ @{uname} named {name}!");
+                                            self.bomb_turn_rev = room.state_json.rev;
+                                            self.bomb_turn_started = Instant::now();
                                             self.bomb_input.clear();
                                             self.bomb_feedback.clear();
                                             self.bomb_room = Some(room.clone());
@@ -871,7 +950,12 @@ impl App {
                             ui.add_space(10.0);
                             if is_host && t::primary_button(ui, "Play Again").clicked() {
                                 room.status = "lobby".into();
+                                room.state_json.rev = room.state_json.rev.saturating_add(1);
                                 room.state_json.last_event = "Returned to lobby.".into();
+                                self.bomb_turn_rev = room.state_json.rev;
+                                self.bomb_turn_started = Instant::now();
+                                self.bomb_timeout_sent_rev = 0;
+                                self.bomb_feedback.clear();
                                 self.bomb_room = Some(room.clone());
                                 cloud::spawn_update_bomb_room(
                                     self.cloud_session(),
@@ -885,11 +969,17 @@ impl App {
 
                     if !self.bomb_feedback.is_empty() {
                         ui.add_space(6.0);
-                        ui.label(
-                            RichText::new(&self.bomb_feedback)
-                                .size(12.0)
-                                .color(t::danger()),
-                        );
+                        let c = if self.bomb_feedback.starts_with('✕') {
+                            t::danger()
+                        } else if self.bomb_feedback.starts_with('✔')
+                            || self.bomb_feedback.starts_with("📋")
+                            || self.bomb_feedback.starts_with("📩")
+                        {
+                            t::success()
+                        } else {
+                            t::muted()
+                        };
+                        ui.label(RichText::new(&self.bomb_feedback).size(12.0).color(c));
                     }
                 });
             });
