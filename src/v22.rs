@@ -61,6 +61,7 @@ impl DuelQuizKind {
 pub(super) struct CommunityTitle {
     pub id: &'static str,
     pub label: &'static str,
+    pub description: &'static str,
     pub requirement: &'static str,
     pub color: Color32,
     pub unlocked: bool,
@@ -278,6 +279,7 @@ impl App {
             Page::Profile => "Customizing Profile".into(),
             Page::Games => "Playing Minigames".into(),
             Page::Settings => "In Settings".into(),
+            Page::Admin => "In Admin Panel".into(),
         }
     }
 
@@ -330,6 +332,7 @@ impl App {
             CommunityTitle {
                 id: "global_hunter",
                 label: "🌍 Global Hunter",
+                description: "You have officially struck a server-wide REx Global drop.",
                 requirement: "Track at least 1 Global drop",
                 color: t::gold(),
                 unlocked: globals >= 1,
@@ -337,6 +340,7 @@ impl App {
             CommunityTitle {
                 id: "global_legend",
                 label: "👑 Global Legend",
+                description: "A true RNG powerhouse with double-digit Global finds under your belt.",
                 requirement: "Track 10+ Global drops",
                 color: Color32::from_rgb(255, 196, 61),
                 unlocked: globals >= 10,
@@ -344,6 +348,7 @@ impl App {
             CommunityTitle {
                 id: "zenith_seeker",
                 label: "✨ Zenith Seeker",
+                description: "Touched the pinnacle of rarity by uncovering a Zenith-tier block.",
                 requirement: "Own or pull a Zenith-tier block",
                 color: Color32::from_rgb(56, 255, 25),
                 unlocked: has_zenith,
@@ -351,6 +356,7 @@ impl App {
             CommunityTitle {
                 id: "bomb_champion",
                 label: "💣 Layer Bomb Champion",
+                description: "Master of REx ore knowledge under pressure in Layer Bomb.",
                 requirement: "Win a Multiplayer Layer Bomb match or score 15+ Solo",
                 color: t::danger(),
                 unlocked: self.save.bomb_multi_wins >= 1 || bomb_best >= 15,
@@ -358,6 +364,7 @@ impl App {
             CommunityTitle {
                 id: "pickaxe_collector",
                 label: "⛏ Pickaxe Collector",
+                description: "Versatile miner who puts a full arsenal of pickaxes to work.",
                 requirement: "Record drops with 3+ different pickaxes",
                 color: t::accent(),
                 unlocked: unique_picks.len() >= 3,
@@ -365,6 +372,7 @@ impl App {
             CommunityTitle {
                 id: "variant_master",
                 label: "⚡ Variant Master",
+                description: "Collector of rare Ionized and Spectral mutations across the mines.",
                 requirement: "Unlock 5+ Ionized or Spectral variants",
                 color: t::variant_color(discord::Variant::Ionized),
                 unlocked: variants_count >= 5,
@@ -372,6 +380,7 @@ impl App {
             CommunityTitle {
                 id: "world_conqueror",
                 label: "🏆 World Conqueror",
+                description: "Cleared every single ore from an entire world's collection.",
                 requirement: "Complete all blocks in at least 1 World",
                 color: Color32::from_rgb(175, 130, 255),
                 unlocked: worlds_done >= 1,
@@ -379,6 +388,7 @@ impl App {
             CommunityTitle {
                 id: "completionist",
                 label: "💎 True Completionist",
+                description: "Ultimate REx legend who has unlocked 100% of every block in the game.",
                 requirement: "Unlock 100% of all REx blocks",
                 color: t::variant_color(discord::Variant::Spectral),
                 unlocked: total > 0 && done == total,
@@ -429,8 +439,8 @@ impl App {
             .show(ui, |ui| {
                 ui.add_space(6.0);
                 let avail_w = ui.available_width().max(180.0);
-                let (cols, col_w) = pages::grid(avail_w, 210.0, 8.0);
-                let inner_w = (col_w - 22.0).max(120.0);
+                let (cols, col_w) = pages::grid(avail_w, 230.0, 8.0);
+                let inner_w = (col_w - 22.0).max(140.0);
                 for row in titles.chunks(cols) {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
@@ -455,51 +465,79 @@ impl App {
                                     },
                                 ))
                                 .corner_radius(CornerRadius::same(8))
-                                .inner_margin(Margin::symmetric(10, 7))
+                                .inner_margin(Margin::symmetric(10, 8))
                                 .show(ui, |ui| {
                                     ui.set_width(inner_w);
                                     ui.vertical(|ui| {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(td.label)
-                                                    .size(12.5)
-                                                    .strong()
-                                                    .color(if td.unlocked {
-                                                        td.color
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(td.label)
+                                                        .size(12.5)
+                                                        .strong()
+                                                        .color(if td.unlocked {
+                                                            td.color
+                                                        } else {
+                                                            t::faint()
+                                                        }),
+                                                )
+                                                .truncate(),
+                                            );
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    let (st_txt, st_col) = if selected {
+                                                        ("✔ Equipped", td.color)
+                                                    } else if td.unlocked {
+                                                        ("Click to equip", t::success())
                                                     } else {
-                                                        t::faint()
-                                                    }),
-                                            )
-                                            .truncate(),
-                                        );
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(if selected {
-                                                    "✔ Equipped"
-                                                } else if td.unlocked {
-                                                    "Click to equip"
+                                                        ("Locked", t::faint())
+                                                    };
+                                                    ui.label(
+                                                        RichText::new(st_txt)
+                                                            .size(10.0)
+                                                            .strong()
+                                                            .color(st_col),
+                                                    );
+                                                },
+                                            );
+                                        });
+                                        ui.add_space(2.0);
+                                        ui.label(
+                                            RichText::new(td.description)
+                                                .size(11.0)
+                                                .color(if td.unlocked {
+                                                    t::text().gamma_multiply(0.85)
                                                 } else {
-                                                    td.requirement
-                                                })
-                                                .size(10.5)
-                                                .color(t::muted()),
-                                            )
-                                            .truncate(),
+                                                    t::muted()
+                                                }),
+                                        );
+                                        ui.add_space(2.0);
+                                        ui.label(
+                                            RichText::new(td.requirement)
+                                                .size(10.0)
+                                                .italics()
+                                                .color(t::faint()),
                                         );
                                     });
                                 })
                                 .response
                                 .interact(Sense::click());
+                            let tooltip = format!(
+                                "{}\n{}\nRequirement: {}",
+                                td.label, td.description, td.requirement
+                            );
                             if td.unlocked {
                                 if resp
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(tooltip)
                                     .clicked()
                                 {
                                     self.save.active_title = td.id.to_owned();
                                     self.persist();
                                 }
                             } else {
-                                resp.on_hover_text(td.requirement);
+                                resp.on_hover_text(tooltip);
                             }
                         }
                     });

@@ -183,6 +183,15 @@ impl App {
                         self.note.clear();
                     }
                 }
+                if self.is_admin() {
+                    ui.add_space(6.0);
+                    if nav_item(ui, self.page == Page::Admin, "🛡 Admin").clicked() {
+                        self.page = Page::Admin;
+                        self.note.clear();
+                    }
+                } else if self.page == Page::Admin {
+                    self.page = Page::Home;
+                }
                 ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     let (loaded, failed, total) =
@@ -207,6 +216,11 @@ impl App {
                         "Explorer"
                     } else {
                         self.save.profile_name.trim()
+                    };
+                    let sidebar_handle = if !self.save.cloud_username.trim().is_empty() {
+                        format!("@{}", self.save.cloud_username.trim().trim_start_matches('@'))
+                    } else {
+                        format!("@{}", display_name.trim_start_matches('@'))
                     };
                     let avatar_tex =
                         if let Some(ore_name) = self.save.profile_avatar.strip_prefix("ore:") {
@@ -233,7 +247,7 @@ impl App {
                                 );
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(display_name)
+                                        RichText::new(&sidebar_handle)
                                             .size(13.0)
                                             .strong()
                                             .color(t::text()),
@@ -266,6 +280,7 @@ impl App {
                 Page::Profile => self.profile(ui),
                 Page::Games => self.games(ui),
                 Page::Settings => self.settings(ui),
+                Page::Admin => self.admin_panel(ui),
             });
         self.modals(ctx);
         self.friend_compare_modal(ctx);
@@ -427,15 +442,21 @@ impl App {
             } else {
                 self.avatar_texture.clone()
             };
-            let rank = if earned_worlds.len() == world_list.len() && !world_list.is_empty() {
-                "Completionist"
-            } else if !earned_worlds.is_empty() {
-                "World Master"
-            } else if !earned_layers.is_empty() {
-                "Collector"
+            let title_info = badges::player_title(
+                earned_worlds.len(),
+                world_list.len(),
+                earned_layers.len(),
+            );
+            let rank = title_info.name;
+            let cloud_handle = if !self.save.cloud_username.trim().is_empty() {
+                format!("@{}", self.save.cloud_username.trim().trim_start_matches('@'))
             } else {
-                "Miner"
+                format!("@{}", display_name.trim_start_matches('@'))
             };
+            let show_separate_handle = !self.save.cloud_username.trim().is_empty()
+                && !display_name
+                    .trim_start_matches('@')
+                    .eq_ignore_ascii_case(self.save.cloud_username.trim().trim_start_matches('@'));
             let (r_today, r_week, r_month, r_year) = self.rarest_drop_periods();
             let fmt_drop = |d: Option<&discord::DiscordDrop>| -> String {
                 match d {
@@ -512,13 +533,25 @@ impl App {
                                         ui.add_space(12.0);
                                         ui.vertical(|ui| {
                                             ui.horizontal(|ui| {
+                                                let heading = if show_separate_handle {
+                                                    display_name.clone()
+                                                } else {
+                                                    cloud_handle.clone()
+                                                };
                                                 ui.label(
-                                                    RichText::new(&display_name)
+                                                    RichText::new(&heading)
                                                         .size(20.0)
                                                         .strong()
                                                         .color(Color32::from_rgb(238, 240, 245)),
                                                 );
-                                                Frame::new()
+                                                if show_separate_handle {
+                                                    ui.label(
+                                                        RichText::new(&cloud_handle)
+                                                            .size(13.0)
+                                                            .color(Color32::from_rgb(156, 166, 184)),
+                                                    );
+                                                }
+                                                let pill_resp = Frame::new()
                                                     .fill(ptheme.accent.gamma_multiply(0.20))
                                                     .corner_radius(CornerRadius::same(255))
                                                     .inner_margin(Margin::symmetric(8, 2))
@@ -529,8 +562,21 @@ impl App {
                                                                 .strong()
                                                                 .color(ptheme.accent),
                                                         );
-                                                    });
+                                                    })
+                                                    .response;
+                                                pill_resp.on_hover_text(format!(
+                                                    "{} — {}\n{}",
+                                                    title_info.name,
+                                                    title_info.description,
+                                                    title_info.requirement
+                                                ));
                                             });
+                                            ui.label(
+                                                RichText::new(title_info.description)
+                                                    .size(11.0)
+                                                    .italics()
+                                                    .color(Color32::from_rgb(156, 166, 184)),
+                                            );
                                             let pct = (ratio(done, total) * 100.0).round() as usize;
                                             ui.label(
                                                 RichText::new(format!(
@@ -977,7 +1023,16 @@ impl App {
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     t::section(ui, "Release Logs");
-                    let logs: [(&str, &[&str]); 16] = [
+                    let logs: [(&str, &[&str]); 17] = [
+                        (
+                            "v2.2.2",
+                            &[
+                                "New Admin Panel (reserved for @gregvreg): built-in Discord .har importer to repost historical REx tracks into #old-tracks with Roblox username filter, date cutoff, duplicate skipping, and live progress.",
+                                "Added Title Descriptions to all Community Titles (Global Hunter, Global Legend, Zenith Seeker, Layer Bomb Champion, Pickaxe Collector, Variant Master, World Conqueror, True Completionist) and Profile Rank titles.",
+                                "Displayed @ handle on the Player Profile card, Shareable Profile Card, and sidebar profile pill.",
+                                "Discord sync now preserves original embed timestamps when reading reposted old tracks.",
+                            ],
+                        ),
                         (
                             "v2.2.1",
                             &[
@@ -2995,37 +3050,75 @@ impl App {
 
                             ui.add_space(12.0);
                             ui.vertical(|ui| {
+                                let title_info = badges::player_title(
+                                    worlds_done,
+                                    world_list.len(),
+                                    layer_badges_done,
+                                );
+                                let cloud_handle = if !self.save.cloud_username.trim().is_empty() {
+                                    format!(
+                                        "@{}",
+                                        self.save.cloud_username.trim().trim_start_matches('@')
+                                    )
+                                } else {
+                                    format!("@{}", display_name.trim_start_matches('@'))
+                                };
+                                let show_separate_handle = !self
+                                    .save
+                                    .cloud_username
+                                    .trim()
+                                    .is_empty()
+                                    && !display_name
+                                        .trim_start_matches('@')
+                                        .eq_ignore_ascii_case(
+                                            self.save.cloud_username.trim().trim_start_matches('@'),
+                                        );
                                 ui.horizontal(|ui| {
+                                    let heading = if show_separate_handle {
+                                        display_name.clone()
+                                    } else {
+                                        cloud_handle.clone()
+                                    };
                                     ui.label(
-                                        RichText::new(&display_name)
+                                        RichText::new(&heading)
                                             .size(20.0)
                                             .strong()
                                             .color(Color32::from_rgb(238, 240, 245)),
                                     );
-                                    let rank = if worlds_done == world_list.len()
-                                        && !world_list.is_empty()
-                                    {
-                                        "Completionist"
-                                    } else if worlds_done > 0 {
-                                        "World Master"
-                                    } else if layer_badges_done > 0 {
-                                        "Collector"
-                                    } else {
-                                        "Mine"
-                                    };
-                                    Frame::new()
+                                    if show_separate_handle {
+                                        ui.label(
+                                            RichText::new(&cloud_handle)
+                                                .size(13.0)
+                                                .color(Color32::from_rgb(156, 166, 184)),
+                                        );
+                                    }
+                                    let pill_resp = Frame::new()
                                         .fill(ptheme.accent.gamma_multiply(0.20))
                                         .corner_radius(CornerRadius::same(255))
                                         .inner_margin(Margin::symmetric(8, 2))
                                         .show(ui, |ui| {
                                             ui.label(
-                                                RichText::new(rank)
+                                                RichText::new(title_info.name)
                                                     .size(11.0)
                                                     .strong()
                                                     .color(ptheme.accent),
                                             );
-                                        });
+                                        })
+                                        .response;
+                                    pill_resp.on_hover_text(format!(
+                                        "{} — {}\nRequirement: {}",
+                                        title_info.name,
+                                        title_info.description,
+                                        title_info.requirement
+                                    ));
                                 });
+
+                                ui.label(
+                                    RichText::new(title_info.description)
+                                        .size(11.5)
+                                        .italics()
+                                        .color(Color32::from_rgb(156, 166, 184)),
+                                );
 
                                 let pct = (ratio(done, total) * 100.0).round() as usize;
                                 ui.label(
@@ -4814,6 +4907,279 @@ impl App {
                             .color(t::faint()),
                     );
                 });
+            });
+    }
+
+    fn admin_panel(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        t::header(
+            ui,
+            "🛡 Admin Panel",
+            "Restricted to @gregvreg — Import historical .har tracks into Discord #old-tracks",
+        );
+        ui.add_space(12.0);
+
+        if !self.is_admin() {
+            t::card().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new("Access denied: this panel is reserved for @gregvreg.")
+                        .size(13.5)
+                        .strong()
+                        .color(t::danger()),
+                );
+            });
+            return;
+        }
+
+        ScrollArea::vertical()
+            .id_salt("admin-panel")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                t::card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    t::section(ui, "Discord Bot & Destination");
+
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Bot Token")
+                                .size(13.0)
+                                .color(t::muted()),
+                        );
+                        ui.add_space(16.0);
+                        ui.add_enabled(
+                            !self.admin_running,
+                            egui::TextEdit::singleline(&mut self.admin_bot_token)
+                                .password(!self.admin_show_token)
+                                .desired_width(320.0)
+                                .hint_text("Discord Bot Token…"),
+                        );
+                        if ui
+                            .button(if self.admin_show_token { "Hide" } else { "Show" })
+                            .clicked()
+                        {
+                            self.admin_show_token = !self.admin_show_token;
+                        }
+                        if !self.save.discord_bot_token.is_empty()
+                            && self.admin_bot_token != self.save.discord_bot_token
+                            && ui.button("Use Settings Token").clicked()
+                        {
+                            self.admin_bot_token = self.save.discord_bot_token.clone();
+                        }
+                    });
+
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("#old-tracks ID")
+                                .size(13.0)
+                                .color(t::muted()),
+                        );
+                        let resp = ui.add_enabled(
+                            !self.admin_running,
+                            egui::TextEdit::singleline(&mut self.save.admin_old_tracks_channel_id)
+                                .desired_width(240.0)
+                                .hint_text("Numeric Discord Channel ID…"),
+                        );
+                        if resp.changed() {
+                            self.persist();
+                        }
+                    });
+                });
+
+                ui.add_space(10.0);
+
+                t::card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    t::section(ui, "HAR File & Roblox Player");
+
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(".har File")
+                                .size(13.0)
+                                .color(t::muted()),
+                        );
+                        ui.add_space(22.0);
+                        ui.add_enabled(
+                            !self.admin_running,
+                            egui::TextEdit::singleline(&mut self.admin_har_path)
+                                .desired_width(340.0)
+                                .hint_text("Select a Discord search .har file…"),
+                        );
+                        if ui
+                            .add_enabled(
+                                !self.admin_running && !self.picker_open,
+                                egui::Button::new("Browse .har…"),
+                            )
+                            .clicked()
+                        {
+                            self.open_admin_har_picker(&ctx);
+                        }
+                    });
+
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Roblox User")
+                                .size(13.0)
+                                .color(t::muted()),
+                        );
+                        ui.add_space(4.0);
+                        ui.add_enabled(
+                            !self.admin_running,
+                            egui::TextEdit::singleline(&mut self.admin_roblox_user)
+                                .desired_width(240.0)
+                                .hint_text("e.g. gregosinges (empty = all players)"),
+                        );
+                    });
+
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Before Date")
+                                .size(13.0)
+                                .color(t::muted()),
+                        );
+                        ui.add_space(4.0);
+                        ui.add_enabled(
+                            !self.admin_running,
+                            egui::TextEdit::singleline(&mut self.admin_before_date)
+                                .desired_width(160.0)
+                                .hint_text("Optional YYYY-MM-DD"),
+                        );
+                        ui.label(
+                            RichText::new("Optional cutoff so you don't overlap live tracks")
+                                .size(11.5)
+                                .color(t::faint()),
+                        );
+                    });
+
+                    ui.add_space(10.0);
+                    ui.horizontal_wrapped(|ui| {
+                        let has_har = !self.admin_har_path.trim().is_empty();
+                        let can_send = !self.admin_running
+                            && has_har
+                            && !self.admin_bot_token.trim().is_empty()
+                            && !self.save.admin_old_tracks_channel_id.trim().is_empty();
+
+                        if ui
+                            .add_enabled(
+                                !self.admin_running && has_har,
+                                egui::Button::new("🔍 Analyze .har"),
+                            )
+                            .clicked()
+                        {
+                            self.refresh_admin_har_preview();
+                        }
+
+                        if ui
+                            .add_enabled(
+                                can_send,
+                                egui::Button::new(
+                                    RichText::new("🚀 Send to #old-tracks")
+                                        .strong()
+                                        .color(Color32::from_rgb(16, 20, 28)),
+                                )
+                                .fill(t::accent()),
+                            )
+                            .clicked()
+                        {
+                            self.admin_running = true;
+                            self.admin_error = false;
+                            self.admin_progress = (0, 0);
+                            self.admin_last_label.clear();
+                            self.admin_status = "Starting import…".into();
+                            self.admin_cancel =
+                                Arc::new(std::sync::atomic::AtomicBool::new(false));
+                            discord::spawn_har_repost(
+                                self.admin_bot_token.clone(),
+                                self.save.admin_old_tracks_channel_id.clone(),
+                                self.admin_har_path.clone(),
+                                self.admin_roblox_user.clone(),
+                                self.admin_before_date.clone(),
+                                Arc::clone(&self.admin_cancel),
+                                self.admin_tx.clone(),
+                                ctx.clone(),
+                            );
+                        }
+
+                        if self.admin_running && t::danger_button(ui, "⏹ Stop").clicked() {
+                            self.admin_cancel
+                                .store(true, std::sync::atomic::Ordering::Relaxed);
+                            self.admin_status = "Stopping after current message…".into();
+                        }
+                    });
+                });
+
+                if self.admin_running || !self.admin_status.is_empty() || self.admin_preview.is_some()
+                {
+                    ui.add_space(10.0);
+                    t::card().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        t::section(ui, "Status & Preview");
+
+                        if !self.admin_status.is_empty() {
+                            let col = if self.admin_error {
+                                t::danger()
+                            } else if self.admin_running {
+                                t::accent()
+                            } else {
+                                t::success()
+                            };
+                            ui.label(RichText::new(&self.admin_status).size(13.0).color(col));
+                        }
+
+                        if self.admin_running && self.admin_progress.1 > 0 {
+                            ui.add_space(6.0);
+                            let (sent, total) = self.admin_progress;
+                            let frac = (sent as f32 / total as f32).clamp(0.0, 1.0);
+                            ui.add(
+                                egui::ProgressBar::new(frac)
+                                    .text(format!("{sent} / {total}"))
+                                    .animate(true),
+                            );
+                            if !self.admin_last_label.is_empty() {
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(format!("Last: {}", self.admin_last_label))
+                                        .size(11.5)
+                                        .color(t::muted()),
+                                );
+                            }
+                        }
+
+                        if let Some(prev) = &self.admin_preview {
+                            ui.add_space(8.0);
+                            ui.label(
+                                RichText::new(format!(
+                                    "Total in .har: {} · Matching filter: {} · Range: {} -> {}",
+                                    prev.total_in_har,
+                                    prev.matched,
+                                    prev.oldest_date,
+                                    prev.newest_date
+                                ))
+                                .size(12.5)
+                                .strong()
+                                .color(t::text()),
+                            );
+                            if !prev.samples.is_empty() {
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new("First matching tracks:")
+                                        .size(11.5)
+                                        .color(t::muted()),
+                                );
+                                for s in &prev.samples {
+                                    ui.label(
+                                        RichText::new(format!("  • {s}"))
+                                            .size(11.5)
+                                            .color(t::faint()),
+                                    );
+                                }
+                            }
+                        }
+                    });
+                }
             });
     }
 

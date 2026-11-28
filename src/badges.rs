@@ -688,3 +688,50 @@ pub fn paint_avatar(
     }
     p.circle_stroke(c, r, Stroke::new(3.0_f32, border_color));
 }
+
+#[derive(Clone, Copy)]
+pub struct PlayerTitle {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub requirement: &'static str,
+}
+
+pub const PLAYER_TITLES: [PlayerTitle; 4] = [
+    PlayerTitle {
+        name: "Miner",
+        description: "Starting title for new explorers beginning their REx collection.",
+        requirement: "Default title (0 layers completed)",
+    },
+    PlayerTitle {
+        name: "Collector",
+        description: "Awarded to dedicated hunters who have completed at least one full layer.",
+        requirement: "Complete 100% of at least 1 layer",
+    },
+    PlayerTitle {
+        name: "World Master",
+        description: "Prestigious title for miners who have conquered an entire world's ore table.",
+        requirement: "Complete 100% of at least 1 world",
+    },
+    PlayerTitle {
+        name: "Completionist",
+        description: "Ultimate title reserved for legends who have completed every single world in REx.",
+        requirement: "Complete 100% of all worlds",
+    },
+];
+
+pub fn player_title(
+    worlds_done: usize,
+    total_worlds: usize,
+    layers_done: usize,
+) -> &'static PlayerTitle {
+    if worlds_done == total_worlds && total_worlds > 0 {
+        &PLAYER_TITLES[3]
+    } else if worlds_done > 0 {
+        &PLAYER_TITLES[2]
+    } else if layers_done > 0 {
+        &PLAYER_TITLES[1]
+    } else {
+        &PLAYER_TITLES[0]
+    }
+}
+

@@ -102,7 +102,17 @@ struct DiscordEmbed {
     title: Option<String>,
     description: Option<String>,
     #[serde(default)]
+    timestamp: Option<String>,
+    #[serde(default)]
+    footer: Option<DiscordEmbedFooter>,
+    #[serde(default)]
     fields: Vec<DiscordEmbedField>,
+}
+
+#[derive(Deserialize)]
+struct DiscordEmbedFooter {
+    #[serde(default)]
+    text: String,
 }
 
 #[derive(Deserialize)]
@@ -343,7 +353,12 @@ fn run_sync(
                         blocks_mined: found.blocks_mined,
                         event: found.event.clone(),
                         loadout: found.loadout.clone(),
-                        timestamp: msg.timestamp.clone(),
+                        timestamp: embed
+                            .timestamp
+                            .as_deref()
+                            .filter(|s| !s.trim().is_empty())
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| msg.timestamp.clone()),
                     });
                 }
             }
@@ -783,6 +798,518 @@ fn dedup_ores<'a>(iter: impl Iterator<Item = &'a Ore>) -> Vec<&'a Ore> {
         }
     }
     out
+}
+
+// ---------------------------------------------------------------------------
+// Admin Panel: .har -> Discord #old-tracks reposter
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct HarTrack {
+    pub id: String,
+    pub timestamp: String,
+    pub embeds: Vec<serde_json::Value>,
+    pub summary: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct HarPreview {
+    pub total_in_har: usize,
+    pub matched: usize,
+    pub oldest_date: String,
+    pub newest_date: String,
+    pub samples: Vec<String>,
+}
+
+#[derive(Debug)]
+pub enum HarImportEvent {
+    Status(String),
+    Progress {
+        sent: usize,
+        total: usize,
+        skipped: usize,
+        last_label: String,
+    },
+    Finished {
+        sent: usize,
+        skipped: usize,
+        cancelled: bool,
+    },
+    Error(String),
+}
+
+fn extract_original_id(footer_text: &str) -> Option<String> {
+    let idx = footer_text.find("Original ID:")?;
+    let rest = footer_text[idx + "Original ID:".len()..].trim();
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    (!digits.is_empty()).then_some(digits)
+}
+
+fn track_matches_roblox_user(embeds: &[serde_json::Value], roblox_filter: &str) -> bool {
+    if roblox_filter.is_empty() {
+        return true;
+    }
+    let needle = roblox_filter.to_lowercase();
+    for raw in embeds {
+        if let Ok(parsed_embed) = serde_json::from_value::<DiscordEmbed>(raw.clone()) {
+            if let Some(found) = parse_embed_find(&parsed_embed) {
+                if found.player.to_lowercase() == needle {
+                    return true;
+                }
+            }
+        }
+        if let Some(title) = raw.get("title").and_then(|v| v.as_str()) {
+            if strip_markdown(title).to_lowercase().contains(&needle) {
+                return true;
+            }
+        }
+        if let Some(desc) = raw.get("description").and_then(|v| v.as_str()) {
+            if strip_markdown(desc).to_lowercase().contains(&needle) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn parse_har_tracks(
+    path: &str,
+    roblox_user: &str,
+    before_date: &str,
+) -> Result<(usize, Vec<HarTrack>), String> {
+    let raw = std::fs::read_to_string(path).map_err(|e| format!("Cannot read .har file: {e}"))?;
+    let root: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("Invalid .har JSON: {e}"))?;
+    let entries = root
+        .get("log")
+        .and_then(|l| l.get("entries"))
+        .and_then(|e| e.as_array())
+        .ok_or_else(|| "Invalid .har format: missing log.entries".to_owned())?;
+
+    let mut by_id: HashMap<String, HarTrack> = HashMap::new();
+    for entry in entries {
+        let url = entry
+            .get("request")
+            .and_then(|r| r.get("url"))
+            .and_then(|u| u.as_str())
+            .unwrap_or("");
+        let status = entry
+            .get("response")
+            .and_then(|r| r.get("status"))
+            .and_then(|s| s.as_u64())
+            .unwrap_or(0);
+        if !url.contains("/messages/search") || status != 200 {
+            continue;
+        }
+        let Some(text) = entry
+            .get("response")
+            .and_then(|r| r.get("content"))
+            .and_then(|c| c.get("text"))
+            .and_then(|t| t.as_str())
+        else {
+            continue;
+        };
+        let Ok(payload) = serde_json::from_str::<serde_json::Value>(text) else {
+            continue;
+        };
+        let Some(groups) = payload.get("messages").and_then(|m| m.as_array()) else {
+            continue;
+        };
+        for group in groups {
+            let Some(msgs) = group.as_array() else {
+                continue;
+            };
+            for msg in msgs {
+                if !msg.get("hit").and_then(|h| h.as_bool()).unwrap_or(false) {
+                    continue;
+                }
+                let Some(id) = msg.get("id").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let Some(embeds) = msg.get("embeds").and_then(|v| v.as_array()) else {
+                    continue;
+                };
+                if embeds.is_empty() {
+                    continue;
+                }
+                let timestamp = msg
+                    .get("timestamp")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_owned();
+                let title = embeds[0]
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .map(strip_markdown)
+                    .unwrap_or_else(|| format!("Track #{id}"));
+                let date_short = timestamp.get(..10).unwrap_or("?");
+                let summary = format!("[{date_short}] {title}");
+                by_id.insert(
+                    id.to_owned(),
+                    HarTrack {
+                        id: id.to_owned(),
+                        timestamp,
+                        embeds: embeds.clone(),
+                        summary,
+                    },
+                );
+            }
+        }
+    }
+
+    let total_in_har = by_id.len();
+    let user_filter = roblox_user.trim();
+    let before_filter = before_date.trim();
+
+    let mut tracks: Vec<HarTrack> = by_id
+        .into_values()
+        .filter(|t| track_matches_roblox_user(&t.embeds, user_filter))
+        .filter(|t| before_filter.is_empty() || t.timestamp.as_str() < before_filter)
+        .collect();
+
+    tracks.sort_by(|a, b| snowflake_cmp(&a.id, &b.id));
+    Ok((total_in_har, tracks))
+}
+
+pub fn preview_har_file(
+    path: &str,
+    roblox_user: &str,
+    before_date: &str,
+) -> Result<HarPreview, String> {
+    let (total_in_har, tracks) = parse_har_tracks(path, roblox_user, before_date)?;
+    let oldest_date = tracks
+        .first()
+        .and_then(|t| t.timestamp.get(..10))
+        .unwrap_or("—")
+        .to_owned();
+    let newest_date = tracks
+        .last()
+        .and_then(|t| t.timestamp.get(..10))
+        .unwrap_or("—")
+        .to_owned();
+    let samples = tracks.iter().take(5).map(|t| t.summary.clone()).collect();
+    Ok(HarPreview {
+        total_in_har,
+        matched: tracks.len(),
+        oldest_date,
+        newest_date,
+        samples,
+    })
+}
+
+fn build_repost_embeds(track: &HarTrack) -> Vec<serde_json::Value> {
+    const ALLOWED: [&str; 8] = [
+        "title",
+        "description",
+        "url",
+        "color",
+        "fields",
+        "thumbnail",
+        "image",
+        "author",
+    ];
+    let mut out = Vec::new();
+    for raw in track.embeds.iter().take(10) {
+        let Some(obj) = raw.as_object() else {
+            continue;
+        };
+        let mut map = serde_json::Map::new();
+        for key in ALLOWED {
+            if let Some(val) = obj.get(key) {
+                if !val.is_null() {
+                    map.insert(key.to_owned(), val.clone());
+                }
+            }
+        }
+        if !track.timestamp.is_empty() {
+            map.insert(
+                "timestamp".to_owned(),
+                serde_json::Value::String(track.timestamp.clone()),
+            );
+        }
+        map.insert(
+            "footer".to_owned(),
+            serde_json::json!({ "text": format!("Original ID: {}", track.id) }),
+        );
+        out.push(serde_json::Value::Object(map));
+    }
+    out
+}
+
+fn curl_discord_post(token: &str, url: &str, json_body: &str) -> Result<(u16, Vec<u8>), String> {
+    let tmp_path = std::env::temp_dir().join(format!(
+        "rex_discord_post_{}_{}.json",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::write(&tmp_path, json_body.as_bytes())
+        .map_err(|e| format!("Temp payload write error: {e}"))?;
+
+    let data_arg = format!("@{}", tmp_path.display());
+    let mut cmd = Command::new(crate::curl_bin());
+    crate::no_window(&mut cmd);
+    let mut child = cmd
+        .args([
+            "--proto",
+            "=https",
+            "--silent",
+            "--show-error",
+            "--max-time",
+            "20",
+            "--connect-timeout",
+            "5",
+            "-X",
+            "POST",
+            "--data-binary",
+            &data_arg,
+            "--config",
+            "-",
+            "-w",
+            "\n%{http_code}",
+            url,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp_path);
+            format!("curl unavailable: {e}")
+        })?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let safe_token = token.replace(['\r', '\n', '"', '\\'], "");
+        let config = format!(
+            "header = \"Authorization: Bot {safe_token}\"\n\
+             header = \"Content-Type: application/json\"\n\
+             header = \"Accept: application/json\"\n\
+             user-agent = \"REx-Companion/0.1\"\n"
+        );
+        let _ = stdin.write_all(config.as_bytes());
+    }
+
+    let output = child.wait_with_output();
+    let _ = std::fs::remove_file(&tmp_path);
+
+    let output = output.map_err(|e| format!("curl execution error: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(if stderr.is_empty() {
+            "Network error while posting to Discord.".into()
+        } else {
+            stderr
+        });
+    }
+
+    let stdout = output.stdout;
+    let split = stdout
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .ok_or_else(|| "Unexpected curl output.".to_owned())?;
+    let body = stdout[..split].to_vec();
+    let code_str = std::str::from_utf8(&stdout[split + 1..])
+        .unwrap_or("")
+        .trim();
+    let status = code_str
+        .parse::<u16>()
+        .map_err(|_| format!("Invalid HTTP status: {code_str}"))?;
+    Ok((status, body))
+}
+
+fn fetch_existing_original_ids(
+    token: &str,
+    channel_id: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<HashSet<String>, String> {
+    let mut existing = HashSet::new();
+    let mut before: Option<String> = None;
+    for page in 0..200 {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
+        let url = match &before {
+            Some(id) => format!(
+                "{DISCORD_API_BASE}/channels/{channel_id}/messages?limit=100&before={id}"
+            ),
+            None => format!("{DISCORD_API_BASE}/channels/{channel_id}/messages?limit=100"),
+        };
+        let messages = fetch_messages(token, &url)?;
+        if messages.is_empty() {
+            break;
+        }
+        let oldest = messages
+            .iter()
+            .map(|m| m.id.as_str())
+            .min_by(|a, b| snowflake_cmp(a, b))
+            .map(str::to_owned);
+        for msg in &messages {
+            for emb in &msg.embeds {
+                if let Some(footer) = &emb.footer {
+                    if let Some(oid) = extract_original_id(&footer.text) {
+                        existing.insert(oid);
+                    }
+                }
+            }
+        }
+        if messages.len() < 100 || oldest == before {
+            break;
+        }
+        before = oldest;
+        if page > 0 {
+            thread::sleep(Duration::from_millis(250));
+        }
+    }
+    Ok(existing)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_har_repost(
+    token: String,
+    channel_id: String,
+    har_path: String,
+    roblox_user: String,
+    before_date: String,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    tx: Sender<HarImportEvent>,
+    ctx: eframe::egui::Context,
+) {
+    thread::spawn(move || {
+        let res = run_har_repost(
+            &token,
+            &channel_id,
+            &har_path,
+            &roblox_user,
+            &before_date,
+            &cancel,
+            &tx,
+            &ctx,
+        );
+        if let Err(err) = res {
+            let _ = tx.send(HarImportEvent::Error(err));
+            ctx.request_repaint();
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_har_repost(
+    token: &str,
+    channel_id: &str,
+    har_path: &str,
+    roblox_user: &str,
+    before_date: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+    tx: &Sender<HarImportEvent>,
+    ctx: &eframe::egui::Context,
+) -> Result<(), String> {
+    let token = token.trim();
+    let channel_id = channel_id.trim();
+    if token.is_empty() {
+        return Err("Discord bot token is empty.".into());
+    }
+    if channel_id.is_empty() || !channel_id.chars().all(|c| c.is_ascii_digit()) {
+        return Err("Discord #old-tracks Channel ID must be numeric.".into());
+    }
+
+    let _ = tx.send(HarImportEvent::Status("Reading .har file…".into()));
+    ctx.request_repaint();
+    let (_, tracks) = parse_har_tracks(har_path, roblox_user, before_date)?;
+    if tracks.is_empty() {
+        return Err("No matching tracks found in this .har file.".into());
+    }
+
+    let _ = tx.send(HarImportEvent::Status(
+        "Scanning #old-tracks channel to skip duplicates…".into(),
+    ));
+    ctx.request_repaint();
+    let existing = fetch_existing_original_ids(token, channel_id, cancel)?;
+
+    let original_count = tracks.len();
+    let to_post: Vec<HarTrack> = tracks
+        .into_iter()
+        .filter(|t| !existing.contains(&t.id))
+        .collect();
+    let skipped = original_count.saturating_sub(to_post.len());
+    let total = to_post.len();
+    if total == 0 {
+        let _ = tx.send(HarImportEvent::Finished {
+            sent: 0,
+            skipped,
+            cancelled: false,
+        });
+        ctx.request_repaint();
+        return Ok(());
+    }
+
+    let post_url = format!("{DISCORD_API_BASE}/channels/{channel_id}/messages");
+    let mut sent = 0usize;
+    let mut cancelled = false;
+
+    for track in &to_post {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+        let body = serde_json::json!({ "embeds": build_repost_embeds(track) }).to_string();
+        let mut posted = false;
+        for attempt in 0..5 {
+            let (status, resp_body) = curl_discord_post(token, &post_url, &body)?;
+            if status == 200 || status == 201 {
+                posted = true;
+                break;
+            }
+            if status == 429 && attempt < 4 {
+                let wait = serde_json::from_slice::<DiscordErrorBody>(&resp_body)
+                    .ok()
+                    .and_then(|b| b.retry_after)
+                    .unwrap_or(2.0)
+                    .clamp(0.5, 15.0)
+                    + 0.2;
+                thread::sleep(Duration::from_secs_f64(wait));
+                continue;
+            }
+            if status >= 500 && attempt < 4 {
+                thread::sleep(Duration::from_secs(2));
+                continue;
+            }
+            let detail = serde_json::from_slice::<DiscordErrorBody>(&resp_body)
+                .ok()
+                .and_then(|b| b.message)
+                .unwrap_or_else(|| String::from_utf8_lossy(&resp_body).trim().to_owned());
+            return Err(match status {
+                401 => "Discord 401: Invalid bot token.".into(),
+                403 => format!(
+                    "Discord 403: Bot missing Send Messages / Embed Links permission. {detail}"
+                ),
+                404 => "Discord 404: Channel not found (check Channel ID).".into(),
+                _ => format!("Discord HTTP {status}: {detail}"),
+            });
+        }
+        if !posted {
+            return Err(format!("Rate-limited after retries on track {}", track.id));
+        }
+
+        sent += 1;
+        let _ = tx.send(HarImportEvent::Progress {
+            sent,
+            total,
+            skipped,
+            last_label: track.summary.clone(),
+        });
+        ctx.request_repaint();
+        thread::sleep(Duration::from_millis(450));
+    }
+
+    let _ = tx.send(HarImportEvent::Finished {
+        sent,
+        skipped,
+        cancelled,
+    });
+    ctx.request_repaint();
+    Ok(())
 }
 
 #[cfg(test)]

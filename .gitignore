@@ -3,3 +3,5 @@
 *.log
 *.swp
 .DS_Store
+.old_tracks_posted.json
+*.har

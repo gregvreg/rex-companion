@@ -126,6 +126,7 @@ struct Save {
     custom_sound_path: String,
     bomb_multi_wins: u32,
     bomb_history: Vec<v22::BombMatchRecord>,
+    admin_old_tracks_channel_id: String,
 }
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
@@ -137,6 +138,7 @@ enum Page {
     Profile,
     Games,
     Settings,
+    Admin,
 }
 #[derive(PartialEq, Clone, Copy)]
 enum MiniGame {
@@ -188,6 +190,7 @@ enum PickerKind {
     ImportSave,
     Font,
     CompareFriend,
+    AdminHar,
 }
 struct App {
     data: GameData,
@@ -383,6 +386,20 @@ struct App {
     update_status: String,
     update_error: bool,
     update_available: Option<updater::ReleaseInfo>,
+    admin_bot_token: String,
+    admin_show_token: bool,
+    admin_har_path: String,
+    admin_roblox_user: String,
+    admin_before_date: String,
+    admin_preview: Option<discord::HarPreview>,
+    admin_running: bool,
+    admin_cancel: Arc<std::sync::atomic::AtomicBool>,
+    admin_status: String,
+    admin_error: bool,
+    admin_progress: (usize, usize),
+    admin_last_label: String,
+    admin_tx: Sender<discord::HarImportEvent>,
+    admin_rx: Receiver<discord::HarImportEvent>,
 }
 
 struct DecodedImageFrame {
@@ -1475,6 +1492,8 @@ impl App {
         let (discord_tx, discord_rx) = mpsc::channel();
         let (cloud_tx, cloud_rx) = mpsc::channel();
         let (update_tx, update_rx) = mpsc::channel();
+        let (admin_tx, admin_rx) = mpsc::channel();
+        let admin_bot_token = save.discord_bot_token.clone();
         let image_inflight = Arc::new(Mutex::new(HashSet::new()));
         let icon_jobs = Self::icon_jobs(&data, &save);
         let profile_name_input = if save.profile_name.is_empty() {
@@ -1671,6 +1690,20 @@ impl App {
             update_status: String::new(),
             update_error: false,
             update_available: None,
+            admin_bot_token,
+            admin_show_token: false,
+            admin_har_path: String::new(),
+            admin_roblox_user: String::new(),
+            admin_before_date: String::new(),
+            admin_preview: None,
+            admin_running: false,
+            admin_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            admin_status: String::new(),
+            admin_error: false,
+            admin_progress: (0, 0),
+            admin_last_label: String::new(),
+            admin_tx,
+            admin_rx,
         };
         if let Some(p) = pending_workbook {
             a.spawn_workbook_load(ctx, p);
@@ -2392,6 +2425,10 @@ impl App {
                     PickerKind::CompareFriend => {
                         self.load_friend_from_file(Path::new(&path));
                     }
+                    PickerKind::AdminHar => {
+                        self.admin_har_path = path;
+                        self.refresh_admin_har_preview();
+                    }
                 }
             }
         }
@@ -2516,6 +2553,87 @@ impl App {
             None,
         );
     }
+    fn is_admin(&self) -> bool {
+        self.save
+            .cloud_username
+            .trim()
+            .trim_start_matches('@')
+            .eq_ignore_ascii_case("gregvreg")
+    }
+    fn open_admin_har_picker(&mut self, ctx: &egui::Context) {
+        self.open_file_picker(
+            ctx,
+            PickerKind::AdminHar,
+            "Choose a Discord search .har file",
+            "HAR / All Files | *.har *.json *",
+            "*.har *.json *|HAR Files",
+            false,
+            None,
+        );
+    }
+    fn refresh_admin_har_preview(&mut self) {
+        let path = self.admin_har_path.trim().to_owned();
+        if path.is_empty() {
+            self.admin_preview = None;
+            return;
+        }
+        match discord::preview_har_file(&path, &self.admin_roblox_user, &self.admin_before_date) {
+            Ok(prev) => {
+                self.admin_error = false;
+                self.admin_status = format!(
+                    "Ready: {} matching track(s) out of {} in .har ({} -> {}).",
+                    prev.matched, prev.total_in_har, prev.oldest_date, prev.newest_date
+                );
+                self.admin_preview = Some(prev);
+            }
+            Err(err) => {
+                self.admin_preview = None;
+                self.admin_error = true;
+                self.admin_status = err;
+            }
+        }
+    }
+    fn poll_admin_har(&mut self) {
+        while let Ok(ev) = self.admin_rx.try_recv() {
+            match ev {
+                discord::HarImportEvent::Status(msg) => {
+                    self.admin_error = false;
+                    self.admin_status = msg;
+                }
+                discord::HarImportEvent::Progress {
+                    sent,
+                    total,
+                    skipped,
+                    last_label,
+                } => {
+                    self.admin_error = false;
+                    self.admin_progress = (sent, total);
+                    self.admin_last_label = last_label;
+                    self.admin_status = format!(
+                        "Posting tracks: {sent}/{total} sent ({skipped} duplicate(s) skipped)…"
+                    );
+                }
+                discord::HarImportEvent::Finished {
+                    sent,
+                    skipped,
+                    cancelled,
+                } => {
+                    self.admin_running = false;
+                    self.admin_error = false;
+                    self.admin_status = if cancelled {
+                        format!("Stopped: {sent} track(s) posted, {skipped} skipped.")
+                    } else {
+                        format!("Done! {sent} track(s) posted to #old-tracks ({skipped} duplicate(s) skipped).")
+                    };
+                }
+                discord::HarImportEvent::Error(err) => {
+                    self.admin_running = false;
+                    self.admin_error = true;
+                    self.admin_status = err;
+                }
+            }
+        }
+    }
     #[allow(clippy::too_many_arguments)]
     fn open_file_picker(
         &mut self,
@@ -2539,10 +2657,14 @@ impl App {
                 let _ = kdialog_filter;
                 let mut dialog = rfd::FileDialog::new().set_title(title);
                 if let Some((label, exts_part)) = zenity_filter.split_once('|') {
+                    let allow_all = exts_part.split_whitespace().any(|p| p == "*");
                     let exts: Vec<&str> = exts_part
                         .split_whitespace()
                         .filter_map(|p| p.strip_prefix("*."))
                         .collect();
+                    if allow_all {
+                        dialog = dialog.add_filter("All Files", &["*"]);
+                    }
                     if !exts.is_empty() {
                         dialog = dialog.add_filter(label.trim(), &exts);
                     }
@@ -2634,6 +2756,7 @@ impl eframe::App for App {
         self.poll_share();
         self.poll_avatar(ctx);
         self.poll_discord(ctx);
+        self.poll_admin_har();
         self.poll_cloud(ctx);
         self.poll_updater(ctx);
         if let Some(action) = self.share_pending_action {

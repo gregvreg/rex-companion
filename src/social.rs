@@ -1385,15 +1385,12 @@ impl App {
                 tt > 0 && d == tt
             })
             .collect();
-        let rank = if earned_worlds.len() == world_list.len() && !world_list.is_empty() {
-            "Completionist"
-        } else if !earned_worlds.is_empty() {
-            "World Master"
-        } else if !earned_layers.is_empty() {
-            "Collector"
-        } else {
-            "Miner"
-        };
+        let title_info = badges::player_title(
+            earned_worlds.len(),
+            world_list.len(),
+            earned_layers.len(),
+        );
+        let rank = title_info.name;
         let pct = (ratio(done, total) * 100.0).round() as usize;
 
         let modal = egui::Modal::new(egui::Id::new("friend-profile-modal"))
@@ -1409,7 +1406,7 @@ impl App {
                             .strong()
                             .color(t::text()),
                     );
-                    Frame::new()
+                    let pill_resp = Frame::new()
                         .fill(t::accent().gamma_multiply(0.20))
                         .corner_radius(CornerRadius::same(255))
                         .inner_margin(Margin::symmetric(8, 2))
@@ -1420,13 +1417,24 @@ impl App {
                                     .strong()
                                     .color(t::accent()),
                             );
-                        });
+                        })
+                        .response;
+                    pill_resp.on_hover_text(format!(
+                        "{} — {}\nRequirement: {}",
+                        title_info.name, title_info.description, title_info.requirement
+                    ));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.button("Close").clicked() {
                             close = true;
                         }
                     });
                 });
+                ui.label(
+                    RichText::new(title_info.description)
+                        .size(11.5)
+                        .italics()
+                        .color(t::muted()),
+                );
                 if !prof.display_name.is_empty() && prof.display_name != prof.username {
                     ui.label(
                         RichText::new(&prof.display_name)
