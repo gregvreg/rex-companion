@@ -152,3 +152,6 @@ create policy "group_drops_update_own" on public.group_drops
 drop policy if exists "group_drops_delete_own" on public.group_drops;
 create policy "group_drops_delete_own" on public.group_drops
     for delete to authenticated using (auth.uid() = user_id);
+
+-- Force Supabase PostgREST API to reload schema cache immediately
+notify pgrst, 'reload schema';

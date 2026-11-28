@@ -506,12 +506,40 @@ pub fn spawn_download_save(
     });
 }
 
+fn ensure_own_profile(session: &mut AuthSession, tx: &Sender<CloudEvent>) {
+    if session.user_id.is_empty() {
+        return;
+    }
+    let uname = if session.username.trim().is_empty() {
+        format!(
+            "player_{}",
+            session.user_id.chars().take(6).collect::<String>()
+        )
+    } else {
+        session.username.clone()
+    };
+    let prof = json!({
+        "id": session.user_id,
+        "username": uname,
+        "display_name": uname
+    });
+    let _ = authed_json(
+        "POST",
+        "/rest/v1/profiles",
+        session,
+        Some("resolution=ignore-duplicates"),
+        Some(&prof),
+        tx,
+    );
+}
+
 pub fn spawn_fetch_friends(
     mut session: AuthSession,
     tx: Sender<CloudEvent>,
     ctx: eframe::egui::Context,
 ) {
     thread::spawn(move || {
+        ensure_own_profile(&mut session, &tx);
         let uid = url_encode(&session.user_id);
         let q = format!(
             "/rest/v1/friendships?or=(requester_id.eq.{uid},addressee_id.eq.{uid})&select=id,requester_id,addressee_id,status"
@@ -590,6 +618,7 @@ pub fn spawn_add_friend_by_username(
     ctx: eframe::egui::Context,
 ) {
     thread::spawn(move || {
+        ensure_own_profile(&mut session, &tx);
         let clean = sanitize_username(&target_username);
         if clean.is_empty() {
             let _ = tx.send(CloudEvent::Error("Enter a username to add.".into()));
@@ -733,6 +762,7 @@ pub fn spawn_send_message(
         if text.is_empty() {
             return;
         }
+        ensure_own_profile(&mut session, &tx);
         let payload = json!({
             "sender_id": session.user_id,
             "sender_name": if session.username.is_empty() { "Explorer" } else { &session.username },
@@ -763,6 +793,7 @@ pub fn spawn_push_group_drops(
             ctx.request_repaint();
             return;
         }
+        ensure_own_profile(&mut session, &tx);
         let count = drops.len();
         let payload = Value::Array(
             drops
