@@ -60,12 +60,14 @@ pub struct DiscordDrop {
 pub enum SyncMode {
     Incremental,
     FullHistory,
+    OldTracksOnly,
 }
 
 #[derive(Clone, Debug)]
 pub struct DiscordConfig {
     pub token: String,
     pub channel_id: String,
+    pub old_channel_id: String,
     pub player_name: String,
     pub last_message_id: String,
 }
@@ -289,11 +291,20 @@ fn run_sync(
 ) -> Result<(), String> {
     let token = config.token.trim();
     let channel_id = config.channel_id.trim();
+    let old_channel_id = config.old_channel_id.trim();
     if token.is_empty() {
         return Err("Discord bot token is empty.".into());
     }
-    if channel_id.is_empty() || !channel_id.chars().all(|c| c.is_ascii_digit()) {
+    if mode != SyncMode::OldTracksOnly
+        && (channel_id.is_empty() || !channel_id.chars().all(|c| c.is_ascii_digit()))
+    {
         return Err("Discord channel ID must be numeric.".into());
+    }
+    if !old_channel_id.is_empty() && !old_channel_id.chars().all(|c| c.is_ascii_digit()) {
+        return Err("Old Tracks Channel ID must be numeric.".into());
+    }
+    if mode == SyncMode::OldTracksOnly && old_channel_id.is_empty() {
+        return Err("Old Tracks Channel ID is empty.".into());
     }
     let player_filter = config.player_name.trim().to_lowercase();
 
@@ -304,11 +315,12 @@ fn run_sync(
     let mut scanned = 0usize;
     let mut newest_id: Option<String> = None;
 
-    let mut process_batch = |messages: &[DiscordMessage]| -> (usize, usize) {
+    let mut process_batch = |messages: &[DiscordMessage], track_cursor: bool| -> (usize, usize) {
         for msg in messages {
-            if newest_id
-                .as_deref()
-                .map_or(true, |cur| snowflake_gt(&msg.id, cur))
+            if track_cursor
+                && newest_id
+                    .as_deref()
+                    .map_or(true, |cur| snowflake_gt(&msg.id, cur))
             {
                 newest_id = Some(msg.id.clone());
             }
@@ -342,8 +354,13 @@ fn run_sync(
                     } else {
                         found.rarity_text.clone()
                     };
-                    drops_by_id.entry(msg.id.clone()).or_insert_with(|| DiscordDrop {
-                        message_id: msg.id.clone(),
+                    let drop_id = embed
+                        .footer
+                        .as_ref()
+                        .and_then(|f| extract_original_id(&f.text))
+                        .unwrap_or_else(|| msg.id.clone());
+                    drops_by_id.entry(drop_id.clone()).or_insert_with(|| DiscordDrop {
+                        message_id: drop_id,
                         ore_key: key,
                         ore_name: first.name.clone(),
                         world: first.world.clone(),
@@ -367,12 +384,50 @@ fn run_sync(
         (scanned, matched_keys.len())
     };
 
+    let mut scan_full_channel = |ch_id: &str, track_cursor: bool| -> Result<(), String> {
+        let mut before: Option<String> = None;
+        for page in 0..MAX_HISTORY_PAGES {
+            let url = match &before {
+                Some(id) => format!(
+                    "{DISCORD_API_BASE}/channels/{ch_id}/messages?limit=100&before={id}"
+                ),
+                None => format!("{DISCORD_API_BASE}/channels/{ch_id}/messages?limit=100"),
+            };
+            let messages = fetch_messages(token, &url)?;
+            if messages.is_empty() {
+                break;
+            }
+            let oldest_in_batch = messages
+                .iter()
+                .map(|m| m.id.as_str())
+                .min_by(|a, b| snowflake_cmp(a, b))
+                .map(str::to_owned);
+            let (cur_scanned, cur_matched) = process_batch(&messages, track_cursor);
+            let _ = tx.send(DiscordEvent::Progress {
+                scanned: cur_scanned,
+                matched: cur_matched,
+            });
+            ctx.request_repaint();
+            if messages.len() < 100 {
+                break;
+            }
+            if oldest_in_batch == before {
+                break;
+            }
+            before = oldest_in_batch;
+            if page > 0 {
+                thread::sleep(Duration::from_millis(350));
+            }
+        }
+        Ok(())
+    };
+
     match mode {
         SyncMode::Incremental => {
             if config.last_message_id.trim().is_empty() {
                 let url = format!("{DISCORD_API_BASE}/channels/{channel_id}/messages?limit=100");
                 let messages = fetch_messages(token, &url)?;
-                process_batch(&messages);
+                process_batch(&messages, true);
             } else {
                 let mut after = config.last_message_id.trim().to_owned();
                 for page in 0..MAX_HISTORY_PAGES {
@@ -388,7 +443,7 @@ fn run_sync(
                         .map(|m| m.id.as_str())
                         .max_by(|a, b| snowflake_cmp(a, b))
                         .map(str::to_owned);
-                    let (cur_scanned, cur_matched) = process_batch(&messages);
+                    let (cur_scanned, cur_matched) = process_batch(&messages, true);
                     let _ = tx.send(DiscordEvent::Progress {
                         scanned: cur_scanned,
                         matched: cur_matched,
@@ -411,40 +466,13 @@ fn run_sync(
             }
         }
         SyncMode::FullHistory => {
-            let mut before: Option<String> = None;
-            for page in 0..MAX_HISTORY_PAGES {
-                let url = match &before {
-                    Some(id) => format!(
-                        "{DISCORD_API_BASE}/channels/{channel_id}/messages?limit=100&before={id}"
-                    ),
-                    None => format!("{DISCORD_API_BASE}/channels/{channel_id}/messages?limit=100"),
-                };
-                let messages = fetch_messages(token, &url)?;
-                if messages.is_empty() {
-                    break;
-                }
-                let oldest_in_batch = messages
-                    .iter()
-                    .map(|m| m.id.as_str())
-                    .min_by(|a, b| snowflake_cmp(a, b))
-                    .map(str::to_owned);
-                let (cur_scanned, cur_matched) = process_batch(&messages);
-                let _ = tx.send(DiscordEvent::Progress {
-                    scanned: cur_scanned,
-                    matched: cur_matched,
-                });
-                ctx.request_repaint();
-                if messages.len() < 100 {
-                    break;
-                }
-                if oldest_in_batch == before {
-                    break;
-                }
-                before = oldest_in_batch;
-                if page > 0 {
-                    thread::sleep(Duration::from_millis(350));
-                }
+            scan_full_channel(channel_id, true)?;
+            if !old_channel_id.is_empty() && old_channel_id != channel_id {
+                scan_full_channel(old_channel_id, false)?;
             }
+        }
+        SyncMode::OldTracksOnly => {
+            scan_full_channel(old_channel_id, false)?;
         }
     }
 
@@ -455,7 +483,11 @@ fn run_sync(
     let mut spectral: Vec<String> = spectral_keys.into_iter().collect();
     spectral.sort();
     let mut drops: Vec<DiscordDrop> = drops_by_id.into_values().collect();
-    drops.sort_by(|a, b| snowflake_cmp(&b.message_id, &a.message_id));
+    drops.sort_by(|a, b| {
+        b.timestamp
+            .cmp(&a.timestamp)
+            .then_with(|| snowflake_cmp(&b.message_id, &a.message_id))
+    });
 
     let _ = tx.send(DiscordEvent::Finished {
         mode,

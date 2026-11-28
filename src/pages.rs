@@ -1023,7 +1023,15 @@ impl App {
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     t::section(ui, "Release Logs");
-                    let logs: [(&str, &[&str]); 17] = [
+                    let logs: [(&str, &[&str]); 18] = [
+                        (
+                            "v2.2.3",
+                            &[
+                                "Added Old Tracks Channel ID in Settings → Discord Tracker (so you and each friend can link your own #old-tracker-<username> channel) + dedicated Sync Old Tracks button (also synced automatically with Sync Full History).",
+                                "Fixed Tracker chronological sorting: drops are now sorted by true find date (timestamp) instead of Discord message ID, with a new Oldest sort option so oldest tracks appear at the very top.",
+                                "Increased tracked drop history limit from 500 to 5,000 drops with cross-channel deduplication (Original ID + ore/variant/minute signature).",
+                            ],
+                        ),
                         (
                             "v2.2.2",
                             &[
@@ -2705,6 +2713,7 @@ impl App {
                 .width(135.0)
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.tracker_sort, "Newest".into(), "Newest");
+                    ui.selectable_value(&mut self.tracker_sort, "Oldest".into(), "Oldest");
                     ui.selectable_value(&mut self.tracker_sort, "Rarest".into(), "Rarest");
                 });
         });
@@ -2762,8 +2771,22 @@ impl App {
                 world_ok && tier_ok && var_ok && search_ok
             })
             .collect();
-        if self.tracker_sort == "Rarest" {
-            filtered.sort_by(|a, b| b.rarity_value.total_cmp(&a.rarity_value));
+        match self.tracker_sort.as_str() {
+            "Rarest" => filtered.sort_by(|a, b| {
+                b.rarity_value
+                    .total_cmp(&a.rarity_value)
+                    .then_with(|| b.timestamp.cmp(&a.timestamp))
+            }),
+            "Oldest" => filtered.sort_by(|a, b| {
+                a.timestamp
+                    .cmp(&b.timestamp)
+                    .then_with(|| discord::snowflake_cmp(&a.message_id, &b.message_id))
+            }),
+            _ => filtered.sort_by(|a, b| {
+                b.timestamp
+                    .cmp(&a.timestamp)
+                    .then_with(|| discord::snowflake_cmp(&b.message_id, &a.message_id))
+            }),
         }
 
         if filtered.is_empty() {
@@ -4670,6 +4693,17 @@ impl App {
                             }
                             ui.end_row();
 
+                            ui.label(RichText::new("Old Tracks Channel ID").color(t::muted()));
+                            let old_ch_res = ui.add(
+                                egui::TextEdit::singleline(&mut self.save.discord_old_channel_id)
+                                    .desired_width(240.0)
+                                    .hint_text("Optional #old-tracker-<username> ID"),
+                            );
+                            if old_ch_res.changed() {
+                                changed = true;
+                            }
+                            ui.end_row();
+
                             ui.label(RichText::new("Roblox Username").color(t::muted()));
                             let pl_res = ui.add(
                                 egui::TextEdit::singleline(&mut self.save.discord_player_name)
@@ -4703,6 +4737,8 @@ impl App {
                             "🔊 Sound alerts (Globals & Wishlist)",
                         );
                         let can_sync = self.discord_configured() && !self.discord_syncing;
+                        let can_sync_old =
+                            self.discord_old_channel_configured() && !self.discord_syncing;
                         if ui
                             .add_enabled(can_sync, egui::Button::new("Sync Now"))
                             .clicked()
@@ -4714,6 +4750,12 @@ impl App {
                             .clicked()
                         {
                             self.start_discord_sync(&ctx, discord::SyncMode::FullHistory);
+                        }
+                        if ui
+                            .add_enabled(can_sync_old, egui::Button::new("Sync Old Tracks"))
+                            .clicked()
+                        {
+                            self.start_discord_sync(&ctx, discord::SyncMode::OldTracksOnly);
                         }
                     });
                     if self.save.sound_alerts {

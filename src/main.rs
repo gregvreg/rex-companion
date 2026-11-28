@@ -107,6 +107,7 @@ struct Save {
     favorite_ores: Vec<String>,
     discord_bot_token: String,
     discord_channel_id: String,
+    discord_old_channel_id: String,
     discord_player_name: String,
     discord_auto_sync: bool,
     discord_notifications: bool,
@@ -2054,8 +2055,16 @@ impl App {
         !self.save.discord_bot_token.trim().is_empty()
             && !self.save.discord_channel_id.trim().is_empty()
     }
+    fn discord_old_channel_configured(&self) -> bool {
+        !self.save.discord_bot_token.trim().is_empty()
+            && !self.save.discord_old_channel_id.trim().is_empty()
+    }
     fn start_discord_sync(&mut self, ctx: &egui::Context, mode: discord::SyncMode) {
-        if self.discord_syncing || !self.discord_configured() {
+        let ready = match mode {
+            discord::SyncMode::OldTracksOnly => self.discord_old_channel_configured(),
+            _ => self.discord_configured(),
+        };
+        if self.discord_syncing || !ready {
             return;
         }
         self.discord_syncing = true;
@@ -2063,10 +2072,12 @@ impl App {
         self.discord_status = match mode {
             discord::SyncMode::Incremental => "Syncing Discord…".into(),
             discord::SyncMode::FullHistory => "Syncing Discord history…".into(),
+            discord::SyncMode::OldTracksOnly => "Syncing Old Tracks channel…".into(),
         };
         let cfg = discord::DiscordConfig {
             token: self.save.discord_bot_token.clone(),
             channel_id: self.save.discord_channel_id.clone(),
+            old_channel_id: self.save.discord_old_channel_id.clone(),
             player_name: self.save.discord_player_name.clone(),
             last_message_id: self.save.discord_last_message_id.clone(),
         };
@@ -2124,11 +2135,24 @@ impl App {
                             }
                         }
                     }
-                    let existing_ids: HashSet<String> = self
+                    let mut existing_ids: HashSet<String> = self
                         .save
                         .discord_drops
                         .iter()
                         .map(|d| d.message_id.clone())
+                        .collect();
+                    let mut existing_sigs: HashSet<(String, u8, String)> = self
+                        .save
+                        .discord_drops
+                        .iter()
+                        .filter(|d| d.timestamp.len() >= 16)
+                        .map(|d| {
+                            (
+                                d.ore_key.clone(),
+                                d.variant as u8,
+                                d.timestamp[..16].to_owned(),
+                            )
+                        })
                         .collect();
                     let mut added_drops = 0usize;
                     let mut new_globals: Vec<String> = Vec::new();
@@ -2156,7 +2180,15 @@ impl App {
                                 })
                                 .or_insert_with(|| drop.timestamp.clone());
                         }
-                        if !existing_ids.contains(&drop.message_id) {
+                        let sig = (drop.timestamp.len() >= 16).then(|| {
+                            (
+                                drop.ore_key.clone(),
+                                drop.variant as u8,
+                                drop.timestamp[..16].to_owned(),
+                            )
+                        });
+                        let is_dup_sig = sig.as_ref().is_some_and(|s| existing_sigs.contains(s));
+                        if !existing_ids.contains(&drop.message_id) && !is_dup_sig {
                             let tier = ore_tiers
                                 .get(&drop.ore_key)
                                 .map(String::as_str)
@@ -2167,15 +2199,21 @@ impl App {
                             if self.save.wishlist.contains(&drop.ore_key) {
                                 new_wishlist.push(format!("{} ({})", drop.ore_name, drop.rarity_text));
                             }
+                            existing_ids.insert(drop.message_id.clone());
+                            if let Some(s) = sig {
+                                existing_sigs.insert(s);
+                            }
                             self.save.discord_drops.push(drop);
                             added_drops += 1;
                         }
                     }
                     if added_drops > 0 {
-                        self.save
-                            .discord_drops
-                            .sort_by(|a, b| discord::snowflake_cmp(&b.message_id, &a.message_id));
-                        self.save.discord_drops.truncate(500);
+                        self.save.discord_drops.sort_by(|a, b| {
+                            b.timestamp
+                                .cmp(&a.timestamp)
+                                .then_with(|| discord::snowflake_cmp(&b.message_id, &a.message_id))
+                        });
+                        self.save.discord_drops.truncate(5000);
                     }
                     let mut changed = added > 0 || added_variants > 0 || added_drops > 0;
                     if let Some(newest) = newest_message_id {
@@ -2228,10 +2266,13 @@ impl App {
                     }
                     self.discord_status = match (mode, added, added_variants) {
                         (discord::SyncMode::FullHistory, 0, 0) => {
-                            format!("History synced · {scanned} messages scanned, already up to date")
+                            format!("History synced · +{added_drops} drops ({scanned} scanned)")
                         }
                         (discord::SyncMode::FullHistory, n, v) => {
-                            format!("History synced · +{n} blocks, +{v} variants ({scanned} scanned)")
+                            format!("History synced · +{n} blocks, +{v} variants, +{added_drops} drops ({scanned} scanned)")
+                        }
+                        (discord::SyncMode::OldTracksOnly, n, v) => {
+                            format!("Old Tracks synced · +{n} blocks, +{v} variants, +{added_drops} drops ({scanned} scanned)")
                         }
                         (discord::SyncMode::Incremental, 0, 0) => {
                             if scanned == 0 {

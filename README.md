@@ -11,7 +11,7 @@ Built with **Rust** and **egui** — comes with a bundled block spreadsheet so i
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-informational)
 ![UI](https://img.shields.io/badge/UI-egui%20%2F%20eframe-blue)
-![Version](https://img.shields.io/badge/Version-v2.2.2-blueviolet)
+![Version](https://img.shields.io/badge/Version-v2.2.3-blueviolet)
 
 </div>
 
@@ -37,9 +37,9 @@ Built with **Rust** and **egui** — comes with a bundled block spreadsheet so i
 | 🏠 **Home Dashboard** | Quick shortcuts to every section, in-app release changelog, and credits. |
 | 📚 **Encyclopedia** | Browse, search, and filter every block by world, rarity tier, and event. Resizable list/details split, large block artwork preview, recorded **Obtained on** timestamps, and keyboard shortcuts (`/` search, `↑`/`↓` navigate, `Space` toggle obtained). |
 | ✅ **Collection, Variants & Wishlist** | Responsive world & layer column grids (with **Cave Exclusive** grouping and `Obtained on` timestamps), **⚡ Ionized** & **🌌 Spectral** variant tracking, **★ Hunting Targets** (Wishlist), and **Best Layers to Hunt** recommendations. |
-| 🤖 **Tracker, Analytics & Flex Cards** | Read-only Discord bot auto-sync with **🔊 Sound Alerts & special notifications** for Globals and Wishlist targets, Discord-style drop cards with **📸 Global Flex Card** export (PNG / Clipboard), **Globals Counter & Curve (Daily/Weekly)**, **Drops Timeline**, **⛏ Pickaxe Comparator** (Drops %, Globals & Rarest drop per pickaxe), and **Tier/World Breakdowns**. |
+| 🤖 **Tracker, Old Tracks & Analytics** | Multi-channel Discord bot sync (**Live Channel** + optional **`#old-tracker-<username>`** channel, up to **5,000 drops** with cross-channel deduplication & true date sorting: **Newest / Oldest / Rarest**), **🔊 Sound Alerts & special notifications** for Globals and Wishlist targets, Discord-style drop cards with **📸 Global Flex Card** export (PNG / Clipboard), **Globals Counter & Curve (Daily/Weekly)**, **Drops Timeline**, **⛏ Pickaxe Comparator**, and **Tier/World Breakdowns**. |
 | ☁️ **Social, Cloud & Leaderboards** | **Automatic Cloud Sync** (auto-upload, auto-download on launch, last sync date/time), **Real-Time Online Status & Activity** (`● Online`, *"In Layer Bomb"*, *"Last seen Xm ago"*), Friends & 1-click Compare, Chat with bubbles/replies/emojis/game invites, **🌍 Global Track** & **Group Tracker** with live **🔥 💀 🍀 👑 Reactions**, and **🏆 Global & Friends Leaderboards**. |
-| 🪪 **Profile, Titles, Goals & Badges** | Full-page scrolling Profile with **Globals Counter**, auto-unlocked **🎖 Community Titles** (*Global Hunter*, *Zenith Seeker*, *Layer Bomb Champion*, *Pickaxe Collector*…), **🎯 Custom Goals & Challenges** with live progress bars, responsive wrapping **World & Layer Badges**, and Shareable Profile Cards. |
+| 🪪 **Profile, Titles, Goals & Badges** | Full-page scrolling Profile with `@username` handle, **Globals Counter**, auto-unlocked **🎖 Community Titles** & **Rank Titles** with full descriptions and unlock requirements, **🎯 Custom Goals & Challenges** with live progress bars, responsive wrapping **World & Layer Badges**, and Shareable Profile Cards. |
 | 🎮 **7 Minigames (incl. Online Layer Bomb & 1v1 Duel)** | **Layer Bomb** (*Classic*, *🔥 Hardcore* 1-life 8s Rare+, *💎 Tier Bomb*, toggleable *💡 Hints*, Multiplayer Match History), **⚔️ 1v1 Online Quiz Race Duel** (10 identical simultaneous questions in *World/Layer*, *Zoomed*, or *Rarity Guesser*), **Higher or Lower**, **Memory Match**, **Rarity Guesser**, **World / Layer Quiz**, and **Zoomed Quiz**. |
 | 🎨 **Themes, Fonts & Updates** | 17 App Themes (including 6 **REx Rarity Tier** themes), custom UI fonts, **Images & Performance** modes (*Classic*, *Static GIFs*, *No Images*), Backup & Restore, and **1-click in-place auto-updates** on both Linux and Windows (no installer wizard). |
 
@@ -176,7 +176,8 @@ If your drops are logged to a Discord channel (e.g. `player has found Block`, `p
 2. Enable **Message Content Intent** under *Privileged Gateway Intents* and copy your **Bot Token**.
 3. Under **OAuth2 → URL Generator**, select scope `bot` with permissions **View Channels** and **Read Message History**, then invite the bot to your server.
 4. Enable *Developer Mode* in Discord, right-click your tracker channel → **Copy Channel ID**.
-5. Open **Settings → Discord Tracker** in REx Companion, paste your **Bot Token**, **Channel ID**, and **Roblox Username**, then click **Sync Full History** (and enable **Auto-sync** for live updates every 20s).
+5. Open **Settings → Discord Tracker** in REx Companion, paste your **Bot Token**, **Channel ID**, optional **Old Tracks Channel ID** (e.g. your personal `#old-tracker-<username>` archive channel), and **Roblox Username**, then click **Sync Full History** (or **Sync Old Tracks** to pull only your archive channel) and enable **Auto-sync** for live updates every 20s.
+6. In the **Tracker** tab, sort your merged drop feed by **Newest**, **Oldest** (chronologically by true original find date), or **Rarest**.
 
 ---
 
