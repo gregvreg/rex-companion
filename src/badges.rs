@@ -199,6 +199,98 @@ pub fn circular_avatar_image(bytes: &[u8]) -> Result<egui::ColorImage, String> {
     ))
 }
 
+/// Encodes a local image file as a compact 80×80 JPEG `data:image/jpeg;base64,...` URI
+/// so avatars picked from disk sync to Supabase and display for all players in Chat & Profiles.
+pub fn encode_avatar_data_uri(path: &str) -> Option<String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("data:image/")
+    {
+        return Some(trimmed.to_owned());
+    }
+    let bytes = std::fs::read(trimmed).ok()?;
+    let frames = super::decode_image(&bytes).ok()?;
+    let frame = frames.into_iter().next()?;
+    let [w, h] = frame.size;
+    let img = image::RgbaImage::from_raw(w as u32, h as u32, frame.rgba)?;
+    let side = w.min(h) as u32;
+    let x0 = (w as u32 - side) / 2;
+    let y0 = (h as u32 - side) / 2;
+    let cropped = image::imageops::crop_imm(&img, x0, y0, side, side).to_image();
+    let resized = image::imageops::resize(
+        &cropped,
+        80,
+        80,
+        image::imageops::FilterType::Triangle,
+    );
+    let rgb = image::DynamicImage::ImageRgba8(resized).to_rgb8();
+    let mut out = std::io::Cursor::new(Vec::new());
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 78);
+    enc.encode_image(&rgb).ok()?;
+    let b64 = b64_encode(out.get_ref());
+    Some(format!("data:image/jpeg;base64,{b64}"))
+}
+
+/// Decodes a `data:image/...;base64,...` URI into raw image bytes.
+pub fn decode_data_uri(uri: &str) -> Option<Vec<u8>> {
+    let rest = uri.strip_prefix("data:image/")?;
+    let (_, payload) = rest.split_once(";base64,")?;
+    b64_decode(payload)
+}
+
+fn b64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((triple >> 6) & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(triple & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+fn b64_decode(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in input.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return None,
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Some(out)
+}
+
 /// Couleur principale associée à un monde.
 pub fn world_accent(world: &str) -> Color32 {
     let lower = world.to_lowercase();

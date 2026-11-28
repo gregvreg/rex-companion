@@ -57,11 +57,25 @@ pub struct DiscordDrop {
     pub cave: String,
 }
 
+pub fn clean_cave_name(raw: &str) -> String {
+    let trimmed = raw
+        .trim()
+        .trim_matches(|c: char| matches!(c, '_' | '*' | '`' | '~' | '(' | ')' | '.' | '!'))
+        .trim();
+    if trimmed.ends_with("Caves") {
+        format!("{}Cave", &trimmed[..trimmed.len() - 5])
+    } else if trimmed.ends_with("caves") {
+        format!("{}cave", &trimmed[..trimmed.len() - 5])
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 impl DiscordDrop {
     pub fn cave_label(&self) -> Option<String> {
-        let c = self.cave.trim();
+        let c = clean_cave_name(&self.cave);
         if !c.is_empty() {
-            return Some(c.to_owned());
+            return Some(c);
         }
         extract_cave_from_rarity_text(&self.rarity_text)
     }
@@ -75,19 +89,9 @@ impl DiscordDrop {
 pub fn extract_cave_from_rarity_text(rarity_text: &str) -> Option<String> {
     let lower = rarity_text.to_lowercase();
     if let Some(idx) = lower.find(" in ") {
-        let rest = rarity_text[idx + 4..]
-            .trim()
-            .trim_end_matches(['.', '!', ')'])
-            .trim();
+        let rest = clean_cave_name(&rarity_text[idx + 4..]);
         if !rest.is_empty() && rest.to_lowercase().contains("cave") {
-            let normalized = if rest.ends_with("Caves") {
-                format!("{}Cave", &rest[..rest.len() - 5])
-            } else if rest.ends_with("caves") {
-                format!("{}cave", &rest[..rest.len() - 5])
-            } else {
-                rest.to_owned()
-            };
-            return Some(normalized);
+            return Some(rest);
         }
     }
     extract_cave_from_title(rarity_text)
@@ -96,9 +100,9 @@ pub fn extract_cave_from_rarity_text(rarity_text: &str) -> Option<String> {
 pub fn extract_cave_from_title(raw_ore: &str) -> Option<String> {
     let open = raw_ore.rfind('(')?;
     let close = raw_ore[open..].find(')')?;
-    let inside = raw_ore[open + 1..open + close].trim();
+    let inside = clean_cave_name(&raw_ore[open + 1..open + close]);
     if inside.to_lowercase().contains("cave") {
-        Some(inside.to_owned())
+        Some(inside)
     } else {
         None
     }
@@ -110,7 +114,8 @@ pub fn format_drop_name(ore_name: &str, variant: Variant, cave: Option<&str>) ->
         Variant::Ionized => "Ionized ",
         Variant::Spectral => "Spectral ",
     };
-    match cave.map(str::trim).filter(|c| !c.is_empty()) {
+    let clean_cave = cave.map(clean_cave_name).filter(|c| !c.is_empty());
+    match clean_cave {
         Some(c) => format!("{prefix}{ore_name} ({c})"),
         None => format!("{prefix}{ore_name}"),
     }

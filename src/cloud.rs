@@ -45,6 +45,7 @@ pub struct CloudProfile {
     pub avatar_url: String,
     pub profile_theme: String,
     pub favorite_ores: Vec<String>,
+    pub bio: String,
 }
 
 #[derive(Clone, Debug)]
@@ -597,7 +598,7 @@ pub fn spawn_upload_save(
             Some(&save_row),
             &tx,
         );
-        let prof_row_v24 = json!({
+        let prof_row_v242 = json!({
             "id": session.user_id,
             "username": profile_payload.username,
             "display_name": profile_payload.display_name,
@@ -615,19 +616,50 @@ pub fn spawn_upload_save(
             "avatar_url": profile_payload.avatar_url,
             "profile_theme": profile_payload.profile_theme,
             "favorite_ores": profile_payload.favorite_ores,
+            "bio": profile_payload.bio,
         });
         let res_prof = match authed_json(
             "POST",
             "/rest/v1/profiles",
             &mut session,
             Some("resolution=merge-duplicates"),
-            Some(&prof_row_v24),
+            Some(&prof_row_v242),
             &tx,
         ) {
             Ok(v) => Ok(v),
             Err(_) => {
-                // Fallback if v2.4.0 profile columns have not been migrated yet
-                let prof_row_v22 = json!({
+                // Fallback if bio column is not migrated yet (try v2.4.0 columns)
+                let prof_row_v24 = json!({
+                    "id": session.user_id,
+                    "username": profile_payload.username,
+                    "display_name": profile_payload.display_name,
+                    "completed_keys": profile_payload.completed_keys,
+                    "completed_count": profile_payload.completed_count,
+                    "total_count": profile_payload.total_count,
+                    "rarest_drop": profile_payload.rarest_drop,
+                    "globals_count": profile_payload.globals_count,
+                    "rarest_value": profile_payload.rarest_value,
+                    "blocks_mined": profile_payload.blocks_mined,
+                    "bomb_solo_best": profile_payload.bomb_solo_best,
+                    "bomb_multi_wins": profile_payload.bomb_multi_wins,
+                    "activity": profile_payload.activity,
+                    "active_title": profile_payload.active_title,
+                    "avatar_url": profile_payload.avatar_url,
+                    "profile_theme": profile_payload.profile_theme,
+                    "favorite_ores": profile_payload.favorite_ores,
+                });
+                match authed_json(
+                    "POST",
+                    "/rest/v1/profiles",
+                    &mut session,
+                    Some("resolution=merge-duplicates"),
+                    Some(&prof_row_v24),
+                    &tx,
+                ) {
+                    Ok(v) => Ok(v),
+                    Err(_) => {
+                        // Fallback if v2.4.0 profile columns have not been migrated yet
+                        let prof_row_v22 = json!({
                     "id": session.user_id,
                     "username": profile_payload.username,
                     "display_name": profile_payload.display_name,
@@ -670,6 +702,8 @@ pub fn spawn_upload_save(
                             Some(&prof_row_base),
                             &tx,
                         )
+                    }
+                }
                     }
                 }
             }

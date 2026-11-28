@@ -98,6 +98,7 @@ struct Save {
     profile_name: String,
     profile_avatar: String,
     profile_theme: String,
+    profile_bio: String,
     #[serde(default = "default_true")]
     show_profile_rarest_periods: bool,
     app_theme: String,
@@ -110,6 +111,8 @@ struct Save {
     discord_old_channel_id: String,
     discord_player_name: String,
     discord_auto_sync: bool,
+    #[serde(default = "default_sync_interval")]
+    discord_sync_interval_secs: u64,
     discord_notifications: bool,
     discord_last_message_id: String,
     discord_drops: Vec<discord::DiscordDrop>,
@@ -128,6 +131,9 @@ struct Save {
     bomb_multi_wins: u32,
     bomb_history: Vec<v22::BombMatchRecord>,
     admin_old_tracks_channel_id: String,
+}
+fn default_sync_interval() -> u64 {
+    20
 }
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
@@ -269,6 +275,7 @@ struct App {
     hide_done: bool,
     profile_editing: bool,
     profile_name_input: String,
+    profile_bio_input: String,
     profile_avatar_input: String,
     profile_avatar_error: String,
     profile_avatar_loading: bool,
@@ -1526,6 +1533,7 @@ impl App {
         } else {
             save.profile_name.clone()
         };
+        let profile_bio_input = save.profile_bio.clone();
         if !(0.22..=0.65).contains(&save.enc_split) {
             save.enc_split = 0.38;
         }
@@ -1596,6 +1604,7 @@ impl App {
             hide_done: false,
             profile_editing: false,
             profile_name_input,
+            profile_bio_input,
             profile_avatar_input,
             profile_avatar_error: String::new(),
             profile_avatar_loading: false,
@@ -2153,7 +2162,12 @@ impl App {
                 } => {
                     self.discord_syncing = false;
                     self.discord_error = false;
-                    self.discord_next_sync = Instant::now() + Duration::from_secs(20);
+                    let sync_secs = if self.save.discord_sync_interval_secs == 0 {
+                        20
+                    } else {
+                        self.save.discord_sync_interval_secs.clamp(5, 300)
+                    };
+                    self.discord_next_sync = Instant::now() + Duration::from_secs(sync_secs);
                     let mut added = 0usize;
                     let mut new_labels: Vec<String> = Vec::new();
                     for key in keys {
@@ -2518,19 +2532,46 @@ impl App {
         if let Some(tex) = self.peer_avatars.get(trimmed) {
             return Some(tex.clone());
         }
-        if (trimmed.starts_with("http://") || trimmed.starts_with("https://"))
-            && !self.peer_avatar_loading.contains(trimmed)
-        {
-            let url = trimmed.to_owned();
-            self.peer_avatar_loading.insert(url.clone());
+        if self.peer_avatar_loading.contains(trimmed) {
+            return None;
+        }
+        let src = trimmed.to_owned();
+        if src.starts_with("data:image/") {
+            self.peer_avatar_loading.insert(src.clone());
             let tx = self.peer_avatar_tx.clone();
             let ctx = ctx.clone();
             std::thread::spawn(move || {
-                let res = curl_bytes_with_referer(&url, "")
+                let res = badges::decode_data_uri(&src)
+                    .ok_or_else(|| "Invalid data URI".to_owned())
                     .and_then(|bytes| badges::circular_avatar_image(&bytes));
-                let _ = tx.send((url, res));
+                let _ = tx.send((src, res));
                 ctx.request_repaint();
             });
+        } else if src.starts_with("http://") || src.starts_with("https://") {
+            self.peer_avatar_loading.insert(src.clone());
+            let tx = self.peer_avatar_tx.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let res = curl_bytes_with_referer(&src, "")
+                    .and_then(|bytes| badges::circular_avatar_image(&bytes));
+                let _ = tx.send((src, res));
+                ctx.request_repaint();
+            });
+        } else {
+            // Local file path fallback (e.g. own avatar before cloud data-URI sync)
+            let p = PathBuf::from(&src);
+            if p.is_file() {
+                self.peer_avatar_loading.insert(src.clone());
+                let tx = self.peer_avatar_tx.clone();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let res = fs::read(&p)
+                        .map_err(|e| e.to_string())
+                        .and_then(|bytes| badges::circular_avatar_image(&bytes));
+                    let _ = tx.send((src, res));
+                    ctx.request_repaint();
+                });
+            }
         }
         None
     }

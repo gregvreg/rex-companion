@@ -191,6 +191,7 @@ alter table public.profiles add column if not exists active_title text not null 
 alter table public.profiles add column if not exists avatar_url text not null default '';
 alter table public.profiles add column if not exists profile_theme text not null default 'cobalt';
 alter table public.profiles add column if not exists favorite_ores text[] not null default '{}';
+alter table public.profiles add column if not exists bio text not null default '';
 
 -- 8. Drop reactions for Global Track & Group Tracker
 create table if not exists public.drop_reactions (

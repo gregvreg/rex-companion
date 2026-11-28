@@ -432,6 +432,8 @@ impl App {
             .get("layer_bomb_solo")
             .copied()
             .unwrap_or(0) as u32;
+        let encoded_avatar = badges::encode_avatar_data_uri(&self.save.profile_avatar)
+            .unwrap_or_else(|| self.save.profile_avatar.clone());
         let profile = CloudProfile {
             id: self.save.cloud_user_id.clone(),
             username: self.save.cloud_username.clone(),
@@ -449,9 +451,10 @@ impl App {
             activity: self.current_activity_label(),
             last_seen_at: String::new(),
             active_title: self.active_title_display(),
-            avatar_url: self.save.profile_avatar.clone(),
+            avatar_url: encoded_avatar,
             profile_theme: self.save.profile_theme.clone(),
             favorite_ores: self.save.favorite_ores.clone(),
+            bio: self.save.profile_bio.trim().to_owned(),
         };
         self.cloud_busy = true;
         self.cloud_status = "Uploading save to cloud…".into();
@@ -853,7 +856,7 @@ impl App {
             .id_salt("social-friends-list")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let max_w = ui.available_width().min(720.0);
+                let max_w = (ui.available_width() - 4.0).max(260.0);
                 ui.set_max_width(max_w);
 
                 if !incoming.is_empty() {
@@ -1235,11 +1238,26 @@ impl App {
         let mut join_room_click: Option<String> = None;
         let mut join_duel_click: Option<String> = None;
 
+        // Auto-populate cloud_profile_cache once so all chatters' PPs are known
+        if self.cloud_leaderboard.is_empty() && !self.peer_avatar_loading.contains("__lb_prefetched__") {
+            self.peer_avatar_loading.insert("__lb_prefetched__".into());
+            cloud::spawn_fetch_leaderboard(
+                self.cloud_session(),
+                self.cloud_tx.clone(),
+                ctx.clone(),
+            );
+        }
+
         // Pre-resolve circular PPs for all senders in this chat
-        let own_av_tex = if let Some(ore_name) = self.save.profile_avatar.strip_prefix("ore:") {
+        let own_av_src = self.save.profile_avatar.clone();
+        let own_av_tex = if let Some(ore_name) = own_av_src.strip_prefix("ore:") {
             self.icons.get(ore_name).cloned()
-        } else {
+        } else if self.avatar_texture.is_some() {
             self.avatar_texture.clone()
+        } else if !own_av_src.is_empty() {
+            self.resolve_profile_avatar(ctx, &own_av_src)
+        } else {
+            None
         };
         let mut sender_av_srcs: HashMap<String, String> = HashMap::new();
         for m in &self.cloud_messages {
@@ -1454,7 +1472,7 @@ impl App {
                                             ui.horizontal(|ui| {
                                                 let av_col = if is_me { t::accent() } else { t::gold() };
                                                 let (av_r, av_resp) = ui.allocate_exact_size(
-                                                    egui::vec2(24.0, 24.0),
+                                                    egui::vec2(28.0, 28.0),
                                                     egui::Sense::click(),
                                                 );
                                                 let pp_tex = sender_pps
@@ -1990,6 +2008,16 @@ impl App {
                                                             156, 166, 184,
                                                         )),
                                                 );
+                                                if !prof.bio.trim().is_empty() {
+                                                    ui.add_space(3.0);
+                                                    ui.label(
+                                                        RichText::new(prof.bio.trim())
+                                                            .size(12.5)
+                                                            .color(egui::Color32::from_rgb(
+                                                                218, 224, 236,
+                                                            )),
+                                                    );
+                                                }
                                                 ui.label(
                                                     RichText::new(format!(
                                                         "{done}/{total} blocks ({pct}%) · {} world(s) · {} layer(s)",
@@ -2225,7 +2253,7 @@ impl App {
                 best_cave.as_deref(),
             );
             t::card().inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
-                ui.set_width(ui.available_width().min(660.0));
+                ui.set_width((ui.available_width() - 28.0).max(240.0));
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("🏆 Group Rarest Ore:").strong().color(t::gold()));
                     ui.label(
@@ -2246,7 +2274,7 @@ impl App {
             ui.add_space(10.0);
         }
 
-        let card_w = ui.available_width().min(660.0);
+        let card_w = (ui.available_width() - 8.0).max(260.0);
         let rx_index = self.build_reaction_index();
         let mut react_click: Option<(String, String, bool)> = None;
         ScrollArea::vertical()
@@ -2432,7 +2460,7 @@ impl App {
                 best_cave.as_deref(),
             );
             t::card().inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
-                ui.set_width(ui.available_width().min(720.0));
+                ui.set_width((ui.available_width() - 28.0).max(240.0));
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("🏆 Rarest Ore:").strong().color(t::gold()));
                     ui.label(
@@ -2453,7 +2481,7 @@ impl App {
             ui.add_space(10.0);
         }
 
-        let card_w = ui.available_width().min(720.0);
+        let card_w = (ui.available_width() - 8.0).max(260.0);
         let rx_index = self.build_reaction_index();
         let mut react_click: Option<(String, String, bool)> = None;
         ScrollArea::vertical()
@@ -2812,7 +2840,7 @@ impl App {
             return;
         }
 
-        let max_w = ui.available_width().min(740.0);
+        let max_w = (ui.available_width() - 4.0).max(260.0);
         ScrollArea::vertical()
             .id_salt("social-leaderboard")
             .auto_shrink([false, false])

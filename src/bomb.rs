@@ -507,7 +507,7 @@ impl App {
     }
 
     fn layer_bomb_solo(&mut self, ui: &mut Ui, ctx: &egui::Context) {
-        let max_w = ui.available_width().min(600.0);
+        let max_w = (ui.available_width() - 8.0).max(320.0);
         if !self.bomb_solo_active && !self.bomb_solo_over {
             t::card().inner_margin(Margin::same(20)).show(ui, |ui| {
                 ui.set_width((max_w - 42.0).max(220.0));
@@ -839,7 +839,7 @@ impl App {
             }
         }
 
-        let max_w = ui.available_width().min(660.0);
+        let max_w = (ui.available_width() - 8.0).max(320.0);
         let Some(mut room) = self.bomb_room.clone() else {
             // Create / Join screen
             t::card().inner_margin(Margin::same(18)).show(ui, |ui| {

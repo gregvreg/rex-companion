@@ -985,7 +985,7 @@ impl App {
         let ctx = ui.ctx().clone();
         if !self.cloud_logged_in() {
             t::card().inner_margin(Margin::same(18)).show(ui, |ui| {
-                ui.set_width(ui.available_width().min(540.0));
+                ui.set_width((ui.available_width() - 28.0).max(260.0));
                 ui.label(
                     RichText::new(
                         "Sign in under Social & Cloud to challenge friends to a 1v1 Online Quiz Race!",
@@ -1017,7 +1017,7 @@ impl App {
             }
         }
 
-        let max_w = ui.available_width().min(680.0);
+        let max_w = (ui.available_width() - 8.0).max(320.0);
         let Some(mut room) = self.duel_room.clone() else {
             t::card().inner_margin(Margin::same(18)).show(ui, |ui| {
                 ui.set_width((max_w - 38.0).max(240.0));

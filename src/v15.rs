@@ -813,7 +813,7 @@ impl App {
             WlQuizMode::World => ore.world.clone(),
             WlQuizMode::Layer => ore.layer.clone(),
         };
-        let max_w = ui.available_width().min(560.0);
+        let max_w = (ui.available_width() - 8.0).max(320.0);
         t::card().inner_margin(Margin::same(18)).show(ui, |ui| {
             ui.set_width((max_w - 38.0).max(200.0));
             ui.vertical_centered(|ui| {
@@ -1019,7 +1019,7 @@ impl App {
             return;
         };
         let revealed = self.zoom_picked.is_some();
-        let max_w = ui.available_width().min(560.0);
+        let max_w = (ui.available_width() - 8.0).max(320.0);
 
         t::card().inner_margin(Margin::same(18)).show(ui, |ui| {
             ui.set_width((max_w - 38.0).max(200.0));

@@ -1047,7 +1047,18 @@ impl App {
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     t::section(ui, "Release Logs");
-                    let logs: [(&str, &[&str]); 21] = [
+                    let logs: [(&str, &[&str]); 22] = [
+                        (
+                            "v2.4.2",
+                            &[
+                                "UI & Optimization Update: expanded layouts to fill the full window width across Profile, Tracker, Social (Friends, Group Tracker, Global Track, Leaderboard), Minigames (Layer Bomb, Quiz Duel, Rarity Guesser, World/Layer & Zoomed Quiz), Settings, and Customization.",
+                                "Profile upgrades: added a customizable Bio (synced to Cloud & visible on friend profiles), added a Blocks Mined stat tile, and stretched all stat & Rarest Ore tiles across 100% of the row width.",
+                                "Fixed Chat PPs for local avatars: avatars picked from disk are now automatically encoded as compact JPEG data URIs and synced to Supabase so every player sees everyone's real circular PP in Chat, Friends & Profiles.",
+                                "Cleaned cave names: stripped Discord markdown underscores (e.g. Magnetyx (_Metallic Cave_) -> Magnetyx (Metallic Cave)).",
+                                "Tracker search now strictly filters by block name (no longer matching Event or Loadout names).",
+                                "Configurable Discord Auto-sync interval (5s–300s + quick presets) in Settings → Discord Tracker.",
+                            ],
+                        ),
                         (
                             "v2.4.1",
                             &[
@@ -2752,7 +2763,7 @@ impl App {
             search_field(
                 ui,
                 &mut self.drop_search,
-                "Search drops (ore, world, event, loadout)…",
+                "Search by block name…",
             );
             filter_combo(ui, "trk-world", "World", &mut self.tracker_world, &world_list);
             filter_combo(ui, "trk-tier", "Tier", &mut self.tracker_tier, &tier_list);
@@ -2813,16 +2824,8 @@ impl App {
                     _ => true,
                 };
                 let search_ok = dq.is_empty()
-                    || format!(
-                        "{} {} {} {} {}",
-                        d.ore_name,
-                        d.world,
-                        d.variant.label(),
-                        d.event,
-                        d.loadout
-                    )
-                    .to_lowercase()
-                    .contains(&dq);
+                    || d.ore_name.to_lowercase().contains(&dq)
+                    || d.display_name().to_lowercase().contains(&dq);
                 world_ok && tier_ok && var_ok && search_ok
             })
             .collect();
@@ -2852,8 +2855,8 @@ impl App {
             return;
         }
 
-        // Vertical single-column feed like Discord
-        let card_w = ui.available_width().min(660.0);
+        // Full-width drop cards
+        let card_w = (ui.available_width() - 8.0).max(280.0);
         let mut flex_pick: Option<(discord::DiscordDrop, String)> = None;
         ScrollArea::vertical()
             .id_salt("tracker-cards")
@@ -3221,6 +3224,15 @@ impl App {
                                         .color(Color32::from_rgb(156, 166, 184)),
                                 );
 
+                                if !self.save.profile_bio.trim().is_empty() {
+                                    ui.add_space(3.0);
+                                    ui.label(
+                                        RichText::new(self.save.profile_bio.trim())
+                                            .size(12.5)
+                                            .color(Color32::from_rgb(220, 226, 238)),
+                                    );
+                                }
+
                                 let pct = (ratio(done, total) * 100.0).round() as usize;
                                 ui.label(
                                     RichText::new(format!(
@@ -3350,6 +3362,7 @@ impl App {
                                     self.profile_editing = !self.profile_editing;
                                     if self.profile_editing {
                                         self.profile_name_input = display_name.clone();
+                                        self.profile_bio_input = self.save.profile_bio.clone();
                                         self.profile_avatar_input =
                                             self.save.profile_avatar.clone();
                                     }
@@ -3388,6 +3401,24 @@ impl App {
                                         trimmed
                                     };
                                     self.profile_name_input = self.save.profile_name.clone();
+                                    self.persist();
+                                }
+                            });
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Bio").size(13.0).color(t::muted()));
+                                let bio_resp = ui.add(
+                                    egui::TextEdit::singleline(&mut self.profile_bio_input)
+                                        .char_limit(160)
+                                        .desired_width((ui.available_width() - 120.0).clamp(220.0, 520.0))
+                                        .hint_text("Write a short bio about yourself…"),
+                                );
+                                let bio_enter = bio_resp.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                if t::primary_button(ui, "Save Bio").clicked() || bio_enter {
+                                    self.save.profile_bio =
+                                        self.profile_bio_input.trim().to_owned();
+                                    self.profile_bio_input = self.save.profile_bio.clone();
                                     self.persist();
                                 }
                             });
@@ -3599,6 +3630,14 @@ impl App {
         let mut tiles: Vec<(&str, String)> = vec![
             ("Blocks Obtained", format!("{done} / {total}")),
             ("Globals", self.count_globals().to_string()),
+            (
+                "Blocks Mined",
+                if self.save.max_blocks_mined > 0 {
+                    format_u64_grouped(self.save.max_blocks_mined)
+                } else {
+                    "—".into()
+                },
+            ),
             ("World Badges", format!("{worlds_done} / {}", world_list.len())),
             (
                 "Layer Badges",
@@ -3608,11 +3647,16 @@ impl App {
         if let Some(rf) = rarest_find {
             tiles.push(("Rarest Ore", rf));
         }
-        let (cols, w) = grid(ui.available_width(), 175.0, 8.0);
+        let avail_stat_w = ui.available_width();
+        let (max_cols, _) = grid(avail_stat_w, 165.0, 8.0);
+        let cols = max_cols.min(tiles.len().max(1));
         for chunk in tiles.chunks(cols) {
+            let n = chunk.len() as f32;
+            let w = ((avail_stat_w - 8.0 * (n - 1.0)) / n).max(120.0);
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 for (label, value) in chunk {
-                    t::stat_tile(ui, label, value, w - 2.0);
+                    t::stat_tile(ui, label, value, w);
                 }
             });
             ui.add_space(6.0);
@@ -3633,11 +3677,15 @@ impl App {
                 ("Rarest ore this year", fmt_drop(r_year)),
             ];
             ui.add_space(4.0);
-            let (pcols, pw) = grid(ui.available_width(), 180.0, 8.0);
+            let (pmax, _) = grid(avail_stat_w, 220.0, 8.0);
+            let pcols = pmax.min(period_tiles.len());
             for chunk in period_tiles.chunks(pcols) {
+                let n = chunk.len() as f32;
+                let pw = ((avail_stat_w - 8.0 * (n - 1.0)) / n).max(140.0);
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     for (label, value) in chunk {
-                        t::stat_tile(ui, label, value, pw - 2.0);
+                        t::stat_tile(ui, label, value, pw);
                     }
                 });
                 ui.add_space(6.0);
@@ -4326,7 +4374,7 @@ impl App {
         });
         ui.add_space(10.0);
 
-        let max_w = ui.available_width().min(620.0);
+        let max_w = (ui.available_width() - 8.0).max(320.0);
         let ore = self.data.ores[self.guesser_ore].clone();
         let guessed_val = 10_f64.powf(self.guesser_log);
 
@@ -4528,7 +4576,7 @@ impl App {
             .id_salt("customization")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.set_max_width(720.0);
+                ui.set_max_width((ui.available_width() - 8.0).max(320.0));
                 t::card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     t::section(ui, "App Theme");
@@ -4748,7 +4796,7 @@ impl App {
             .id_salt("settings")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.set_max_width(720.0);
+                ui.set_max_width((ui.available_width() - 8.0).max(320.0));
                 self.social_account_card(ui, &ctx);
                 ui.add_space(10.0);
                 t::card().show(ui, |ui| {
@@ -4880,13 +4928,21 @@ impl App {
                         });
                     ui.add_space(8.0);
                     let prev_auto = self.save.discord_auto_sync;
+                    let prev_interval = self.save.discord_sync_interval_secs;
                     let prev_notif = self.save.discord_notifications;
                     let prev_sound = self.save.sound_alerts;
+                    if self.save.discord_sync_interval_secs == 0 {
+                        self.save.discord_sync_interval_secs = 20;
+                    }
+                    let auto_lbl = format!(
+                        "Auto-sync (every {}s)",
+                        self.save.discord_sync_interval_secs
+                    );
                     ui.horizontal_wrapped(|ui| {
                         t::toggle_chip(
                             ui,
                             &mut self.save.discord_auto_sync,
-                            "Auto-sync (every 20s)",
+                            &auto_lbl,
                         );
                         t::toggle_chip(
                             ui,
@@ -4920,6 +4976,32 @@ impl App {
                             self.start_discord_sync(&ctx, discord::SyncMode::OldTracksOnly);
                         }
                     });
+                    if self.save.discord_auto_sync {
+                        ui.add_space(6.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new("Auto-sync interval:")
+                                    .size(12.0)
+                                    .color(t::muted()),
+                            );
+                            ui.add(
+                                egui::Slider::new(
+                                    &mut self.save.discord_sync_interval_secs,
+                                    5..=300,
+                                )
+                                .suffix("s"),
+                            );
+                            for preset in [10_u64, 20, 30, 60, 120] {
+                                let sel = self.save.discord_sync_interval_secs == preset;
+                                if ui
+                                    .selectable_label(sel, format!("{preset}s"))
+                                    .clicked()
+                                {
+                                    self.save.discord_sync_interval_secs = preset;
+                                }
+                            }
+                        });
+                    }
                     if self.save.sound_alerts {
                         ui.add_space(6.0);
                         ui.horizontal_wrapped(|ui| {
@@ -4943,10 +5025,15 @@ impl App {
                             }
                         });
                     }
-                    if self.save.discord_auto_sync != prev_auto {
+                    if self.save.discord_auto_sync != prev_auto
+                        || self.save.discord_sync_interval_secs != prev_interval
+                    {
                         changed = true;
                         if self.save.discord_auto_sync {
-                            self.discord_next_sync = Instant::now();
+                            self.discord_next_sync = Instant::now()
+                                + Duration::from_secs(
+                                    self.save.discord_sync_interval_secs.clamp(5, 300),
+                                );
                         }
                     }
                     if self.save.discord_notifications != prev_notif
