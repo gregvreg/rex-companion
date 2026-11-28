@@ -642,6 +642,9 @@ impl App {
                                             ctx.clone(),
                                         );
                                     }
+                                    if ui.button("Profile").clicked() {
+                                        self.cloud_view_profile = Some(f.profile.clone());
+                                    }
                                     if t::primary_button(ui, "Compare").clicked() {
                                         self.friend_name = format!("@{}", f.profile.username);
                                         self.friend_completed =
@@ -732,7 +735,8 @@ impl App {
         }
         ui.add_space(8.0);
 
-        let chat_h = (ui.available_height() - 52.0).max(180.0);
+        let emoji_bar_h = if self.cloud_emoji_open { 44.0 } else { 0.0 };
+        let chat_h = (ui.available_height() - 52.0 - emoji_bar_h).max(160.0);
         t::card().inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ScrollArea::vertical()
@@ -750,7 +754,19 @@ impl App {
                     } else {
                         for m in &self.cloud_messages {
                             let is_me = m.sender_id == self.save.cloud_user_id;
+                            let time_hhmm = m
+                                .created_at
+                                .get(11..16)
+                                .unwrap_or("");
                             ui.horizontal_wrapped(|ui| {
+                                if !time_hhmm.is_empty() {
+                                    ui.label(
+                                        RichText::new(time_hhmm)
+                                            .size(10.5)
+                                            .monospace()
+                                            .color(t::faint()),
+                                    );
+                                }
                                 ui.label(
                                     RichText::new(format!("@{}", m.sender_name))
                                         .size(12.5)
@@ -769,9 +785,35 @@ impl App {
                 });
         });
 
+        if self.cloud_emoji_open {
+            ui.add_space(6.0);
+            t::card().inner_margin(Margin::symmetric(8, 5)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+                    const EMOJIS: &[&str] = &[
+                        "😀", "😂", "😎", "🔥", "💀", "😭", "🎉", "🏆", "💎", "⛏",
+                        "⚡", "🌌", "⭐", "✨", "👑", "❤", "👍", "👀", "🤝", "🍀",
+                    ];
+                    for em in EMOJIS {
+                        if ui.button(RichText::new(*em).size(15.0)).clicked() {
+                            self.cloud_chat_input.push_str(em);
+                        }
+                    }
+                });
+            });
+        }
+
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let input_w = (ui.available_width() - 88.0).max(160.0);
+            if ui
+                .button(RichText::new("😀").size(15.0))
+                .on_hover_text("Insert emoji")
+                .clicked()
+            {
+                self.cloud_emoji_open = !self.cloud_emoji_open;
+            }
+            let input_w = (ui.available_width() - 92.0).max(140.0);
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut self.cloud_chat_input)
                     .desired_width(input_w)
@@ -791,6 +833,200 @@ impl App {
                 );
             }
         });
+    }
+
+    pub(super) fn friend_profile_modal(&mut self, ctx: &egui::Context) {
+        let Some(prof) = self.cloud_view_profile.clone() else {
+            return;
+        };
+        let mut close = false;
+        let mut open_compare = false;
+        let mut open_chat = false;
+
+        let fset: HashSet<String> = prof.completed_keys.iter().cloned().collect();
+        let world_list = worlds(&self.data);
+        let (done, total) = progress(&self.data.ores, &fset, None, None);
+        let earned_worlds: Vec<String> = world_list
+            .iter()
+            .filter(|w| {
+                let (d, tt) = progress(&self.data.ores, &fset, Some(w), None);
+                tt > 0 && d == tt
+            })
+            .cloned()
+            .collect();
+        let earned_layers: Vec<(String, String)> = layers(&self.data, "All")
+            .into_iter()
+            .filter(|(w, l)| {
+                let (d, tt) = progress(&self.data.ores, &fset, Some(w), Some(l));
+                tt > 0 && d == tt
+            })
+            .collect();
+        let rank = if earned_worlds.len() == world_list.len() && !world_list.is_empty() {
+            "Completionist"
+        } else if !earned_worlds.is_empty() {
+            "World Master"
+        } else if !earned_layers.is_empty() {
+            "Collector"
+        } else {
+            "Miner"
+        };
+        let pct = (ratio(done, total) * 100.0).round() as usize;
+
+        let modal = egui::Modal::new(egui::Id::new("friend-profile-modal"))
+            .frame(t::card().inner_margin(Margin::same(20)))
+            .show(ctx, |ui| {
+                let mw = 500.0_f32;
+                ui.set_min_width(mw);
+                ui.set_max_width(mw);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("@{}'s Profile", prof.username))
+                            .size(18.0)
+                            .strong()
+                            .color(t::text()),
+                    );
+                    Frame::new()
+                        .fill(t::accent().gamma_multiply(0.20))
+                        .corner_radius(CornerRadius::same(255))
+                        .inner_margin(Margin::symmetric(8, 2))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(rank)
+                                    .size(11.0)
+                                    .strong()
+                                    .color(t::accent()),
+                            );
+                        });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Close").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                if !prof.display_name.is_empty() && prof.display_name != prof.username {
+                    ui.label(
+                        RichText::new(&prof.display_name)
+                            .size(12.5)
+                            .color(t::muted()),
+                    );
+                }
+                ui.add_space(10.0);
+
+                // Progress bar
+                t::card().inner_margin(Margin::same(12)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("{done} / {total} blocks ({pct}%)"))
+                                .size(14.0)
+                                .strong()
+                                .color(t::text()),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} world(s) · {} layer(s)",
+                                    earned_worlds.len(),
+                                    earned_layers.len()
+                                ))
+                                .size(12.0)
+                                .color(t::muted()),
+                            );
+                        });
+                    });
+                    ui.add_space(6.0);
+                    t::progress_bar(ui, ratio(done, total), t::accent());
+                });
+
+                if !prof.rarest_drop.is_empty() {
+                    ui.add_space(8.0);
+                    t::card().inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            RichText::new("RAREST FIND")
+                                .size(10.5)
+                                .strong()
+                                .color(t::gold()),
+                        );
+                        ui.label(
+                            RichText::new(&prof.rarest_drop)
+                                .size(14.0)
+                                .strong()
+                                .color(t::text()),
+                        );
+                    });
+                }
+
+                ui.add_space(8.0);
+                t::card().inner_margin(Margin::same(12)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new("BADGES")
+                            .size(10.5)
+                            .strong()
+                            .color(t::accent()),
+                    );
+                    ui.add_space(6.0);
+                    if earned_worlds.is_empty() && earned_layers.is_empty() {
+                        ui.label(
+                            RichText::new("No badges unlocked yet.")
+                                .size(12.0)
+                                .color(t::faint()),
+                        );
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(6.0, 5.0);
+                            for w in &earned_worlds {
+                                let (r, resp) = ui.allocate_exact_size(
+                                    egui::Vec2::splat(30.0),
+                                    egui::Sense::hover(),
+                                );
+                                badges::paint_world_badge(ui, r, w, true);
+                                resp.on_hover_text(format!("World Badge · {w}"));
+                            }
+                            for (w, l) in &earned_layers {
+                                let (r, resp) = ui.allocate_exact_size(
+                                    egui::Vec2::splat(24.0),
+                                    egui::Sense::hover(),
+                                );
+                                badges::paint_layer_badge(ui, r, w, l, true);
+                                resp.on_hover_text(format!("Layer Badge · {l} ({w})"));
+                            }
+                        });
+                    }
+                });
+
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if t::primary_button(ui, "Compare Collections").clicked() {
+                        open_compare = true;
+                    }
+                    if ui.button("Send Message").clicked() {
+                        open_chat = true;
+                    }
+                });
+            });
+
+        if open_compare {
+            self.friend_name = format!("@{}", prof.username);
+            self.friend_completed = fset;
+            self.friend_loaded = true;
+            self.friend_status = format!("Live cloud comparison with @{}", prof.username);
+            self.friend_compare_open = true;
+            self.cloud_view_profile = None;
+        } else if open_chat {
+            self.cloud_chat_peer = Some(prof.id);
+            self.social_tab = SocialTab::Chat;
+            cloud::spawn_fetch_messages(
+                self.cloud_session(),
+                self.cloud_chat_peer.clone(),
+                self.cloud_tx.clone(),
+                ctx.clone(),
+            );
+            self.cloud_view_profile = None;
+        } else if close || modal.should_close() {
+            self.cloud_view_profile = None;
+        }
     }
 
     fn social_group_tracker(&mut self, ui: &mut Ui, ctx: &egui::Context) {

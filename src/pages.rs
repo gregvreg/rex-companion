@@ -286,6 +286,7 @@ impl App {
             });
         self.modals(ctx);
         self.friend_compare_modal(ctx);
+        self.friend_profile_modal(ctx);
     }
 
     fn modals(&mut self, ctx: &egui::Context) {

@@ -104,6 +104,9 @@ fn http_json(
     prefer: Option<&str>,
     body: Option<&Value>,
 ) -> Result<(u16, Value), String> {
+    use std::io::Write;
+    use std::process::Stdio;
+
     let url = format!("{SUPABASE_URL}{path_and_query}");
     let mut cmd = Command::new(curl_bin());
     no_window(&mut cmd);
@@ -112,7 +115,7 @@ fn http_json(
         "-X",
         method,
         "--max-time",
-        "20",
+        "25",
         "--connect-timeout",
         "8",
         "-H",
@@ -130,13 +133,31 @@ fn http_json(
     if let Some(pref) = prefer {
         cmd.args(["-H", &format!("Prefer: {pref}")]);
     }
-    if let Some(json_body) = body {
-        let payload = serde_json::to_string(json_body).map_err(|e| e.to_string())?;
-        cmd.args(["-H", "Content-Type: application/json", "-d", &payload]);
-    }
+    let payload_bytes = if let Some(json_body) = body {
+        cmd.args(["-H", "Content-Type: application/json", "--data-binary", "@-"]);
+        Some(serde_json::to_vec(json_body).map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
     cmd.arg(&url);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    if payload_bytes.is_some() {
+        cmd.stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
+    }
 
-    let out = cmd.output().map_err(|e| format!("curl unavailable: {e}"))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("curl unavailable: {e}"))?;
+    if let Some(bytes) = payload_bytes {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(&bytes);
+        }
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("curl failed: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(if err.is_empty() {
@@ -656,6 +677,40 @@ pub fn spawn_add_friend_by_username(
             let _ = tx.send(CloudEvent::Error("You cannot add yourself!".into()));
             ctx.request_repaint();
             return;
+        }
+        // Check if a friendship row already exists in either direction
+        let me_enc = url_encode(&session.user_id);
+        let tg_enc = url_encode(&target_id);
+        let check_q = format!(
+            "/rest/v1/friendships?or=(and(requester_id.eq.{me_enc},addressee_id.eq.{tg_enc}),and(requester_id.eq.{tg_enc},addressee_id.eq.{me_enc}))&select=id,requester_id,addressee_id,status"
+        );
+        if let Ok(val) = authed_json("GET", &check_q, &mut session, None, None, &tx) {
+            let existing: Vec<RawFriendship> = serde_json::from_value(val).unwrap_or_default();
+            if let Some(row) = existing.first() {
+                if row.status == "accepted" {
+                    let _ = tx.send(CloudEvent::Status(format!(
+                        "You are already friends with @{found_name}!"
+                    )));
+                    spawn_fetch_friends(session, tx, ctx);
+                    return;
+                }
+                if row.addressee_id == session.user_id {
+                    // Incoming request already exists -> accept it automatically!
+                    let patch_q = format!("/rest/v1/friendships?id=eq.{}", url_encode(&row.id));
+                    let body = json!({ "status": "accepted" });
+                    let _ = authed_json("PATCH", &patch_q, &mut session, None, Some(&body), &tx);
+                    let _ = tx.send(CloudEvent::Status(format!(
+                        "Accepted @{found_name}'s pending friend request!"
+                    )));
+                    spawn_fetch_friends(session, tx, ctx);
+                    return;
+                }
+                let _ = tx.send(CloudEvent::Status(format!(
+                    "Friend request to @{found_name} is already pending."
+                )));
+                spawn_fetch_friends(session, tx, ctx);
+                return;
+            }
         }
         let body = json!({
             "requester_id": session.user_id,
